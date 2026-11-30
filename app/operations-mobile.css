@@ -1,0 +1,51 @@
+
+@media (max-width: 700px) {
+  .v4 .bp3-ops .bp3-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+    margin-bottom: 16px;
+  }
+
+  .v4 .bp3-ops .bp3-kpi {
+    padding: 14px;
+    margin: 0;
+    min-width: 0;
+    border-radius: 16px;
+    background: #ffffff;
+    box-shadow: 0 3px 12px #173b6507;
+  }
+
+  .v4 .bp3-ops .bp3-kpi:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .v4 .bp3-ops .bp3-kpi small {
+    font-size: 12px;
+    font-weight: 500;
+    color: #64748b;
+  }
+
+  .v4 .bp3-ops .bp3-kpi strong {
+    font-size: 22px;
+    margin-top: 6px;
+    letter-spacing: -0.6px;
+    color: #142744;
+  }
+
+  .v4 .bp3-ops .bp3-progress {
+    height: 7px;
+    margin-top: 10px;
+    background: #e2e8f0;
+  }
+
+  .v4 .bp3-ops .bp3-progress > div {
+    background: #21a65b;
+    border-radius: 20px;
+  }
+
+  .v4 .bp3-ops .bp3-panel {
+    padding: 14px;
+    border-radius: 16px;
+  }
+}
