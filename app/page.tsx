@@ -1,4 +1,3 @@
-
 "use client";
 import {useEffect,useState} from "react";
 import type {FormEvent} from "react";
@@ -12,12 +11,59 @@ import MobileNavigation from "./MobileNavigation";
 type Project={id:string;name:string;address:string|null;status:string;budget:number;start_date:string|null;end_date:string|null;created_at:string};
 type Task={project_id:string;status:string;title?:string;name?:string;due_date?:string|null;priority?:string;category?:string;phase?:string};
 type Section="dashboard"|"projects"|"tasks"|"finances"|"design"|"files"|"notes"|"settings"|"archived"|"calendar";
+
 const blank={name:"",address:"",status:"planning",budget:"",start_date:"",end_date:""};
 const money=(n:number)=>Number(n||0).toLocaleString("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0});
 const date=(s:string|null|undefined)=>s?new Date(s.slice(0,10)+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}):"Not scheduled";
 const title=(s:string)=>s.replace(/_/g," ").replace(/^./,x=>x.toUpperCase());
 const putnam=(p:Project)=>/158\s+putnam/i.test(p.name+" "+(p.address||""));
 const day=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+
+const projectTabs=[
+ ["projects","Overview"],
+ ["tasks","Tasks"],
+ ["finances","Finances"],
+ ["design","Design"],
+ ["files","Files"],
+ ["notes","Notes"],
+ ["settings","Settings"]
+] as const;
+
+function ProjectIcon({section}:{section:Section}){
+ return <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+ {section==="projects"&&<>
+ <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+ <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+ <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+ <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+ </>}
+ {section==="tasks"&&<>
+ <rect x="3" y="3" width="18" height="18" rx="3"/>
+ <path d="m7 12 3 3 7-7"/>
+ </>}
+ {section==="finances"&&<>
+ <rect x="3" y="5" width="18" height="15" rx="3"/>
+ <path d="M3 9h18M16 14h5M16 17h5"/>
+ </>}
+ {section==="design"&&<>
+ <path d="m12 3 9 9-9 9-9-9 9-9Z"/>
+ <path d="m8 12 4-4 4 4-4 4-4-4Z"/>
+ </>}
+ {section==="files"&&<>
+ <path d="M3 7V5a2 2 0 0 1 2-2h5l3 4h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>
+ <path d="M3 10h18"/>
+ </>}
+ {section==="notes"&&<>
+ <rect x="5" y="3" width="15" height="18" rx="2"/>
+ <path d="M3 7h4M3 12h4M3 17h4M10 8h6M10 12h6M10 16h4"/>
+ </>}
+ {section==="settings"&&<>
+ <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>
+ <circle cx="12" cy="12" r="6"/>
+ <circle cx="12" cy="12" r="2"/>
+ </>}
+ </svg>;
+}
 
 export default function Home(){
  const [user,U]=useState<User|null>(null),[ready,R]=useState(false),[projects,P]=useState<Project[]>([]),[tasks,T]=useState<Task[]>([]),[spent,S]=useState(0),[taskError,TE]=useState(""),[expenseError,EE]=useState("");
@@ -50,6 +96,24 @@ export default function Home(){
 
  function edit(p:Project){open(p,"settings");ED(p.id);FM({name:p.name,address:p.address||"",status:p.status,budget:String(p.budget||0),start_date:p.start_date||"",end_date:p.end_date||""});SF(true)}
 
+ function switchProjectTab(p:Project,s:Section){
+ if(section===s)return;
+ if(section==="notes"&&note!==(notes[p.id+":"+(putnam(p)?unit:0)]||"")){
+ if(!window.confirm("Leave without saving your notes?"))return;
+ }
+ if(section==="settings"&&showForm){
+ if(!window.confirm("Leave the project editor without saving?"))return;
+ }
+ N(s);
+ Q(p.id);
+ F(p.id);
+ SF(false);
+ ED(null);
+ NT(notes[p.id+":"+(putnam(p)?unit:0)]||"");
+ M("");
+ ER("");
+ }
+
  async function save(e:FormEvent){e.preventDefault();if(!user)return;B(true);ER("");const payload={name:form.name.trim(),address:form.address.trim()||null,status:form.status,budget:Number(form.budget||0),start_date:form.start_date||null,end_date:form.end_date||null};const r=editing?await supabase.from("projects").update(payload).eq("id",editing).eq("user_id",user.id):await supabase.from("projects").insert({...payload,user_id:user.id});B(false);if(r.error){ER(r.error.message);return}SF(false);ED(null);M("Project saved successfully.");await load()}
 
  async function archive(p:Project){if(!user||!confirm(p.status==="archived"?"Restore this project?":"Archive this project?"))return;const r=await supabase.from("projects").update({status:p.status==="archived"?"planning":"archived"}).eq("id",p.id).eq("user_id",user.id);if(r.error)ER(r.error.message);else{navigate("archived");await load()}}
@@ -78,7 +142,7 @@ export default function Home(){
 
  const nav=(s:Section,label:string,icon:string)=><button className={section===s&&!current?"chosen":""} onClick={()=>navigate(s)}><span>{icon}</span>{label}</button>;
 
- const projectForm=<form className="v4-form" onSubmit={save}><h3>{editing?"Edit Project":"New Project"}</h3><div className="v4-formgrid">{([ ["name","Project name","text"],["address","Address","text"],["budget","Budget (USD)","number"],["start_date","Start date","date"],["end_date","Target end date","date"]] as const).map(([k,l,t])=><label key={k}>{l}<input required={k==="name"} type={t} min={t==="number"?0:undefined} step={t==="number"?"0.01":undefined} value={form[k]} onChange={e=>FM({...form,[k]:e.target.value})}/></label>)}<label>Status<select value={form.status} onChange={e=>FM({...form,status:e.target.value})}>{["planning","active","on_hold","completed",...(editing?["archived"]:[])].map(s=><option key={s} value={s}>{title(s)}</option>)}</select></label></div><button disabled={busy}>{busy?"Saving…":"Save Project"}</button> <button type="button" className="secondary" onClick={()=>SF(false)}>Cancel</button></form>;
+ const projectForm=<form className="v4-form" onSubmit={save}><h3>{editing?"Edit Project":"New Project"}</h3><div className="v4-formgrid">{([["name","Project name","text"],["address","Address","text"],["budget","Budget (USD)","number"],["start_date","Start date","date"],["end_date","Target end date","date"]] as const).map(([k,l,t])=><label key={k}>{l}<input required={k==="name"} type={t} min={t==="number"?0:undefined} step={t==="number"?"0.01":undefined} value={form[k]} onChange={e=>FM({...form,[k]:e.target.value})}/></label>)}<label>Status<select value={form.status} onChange={e=>FM({...form,status:e.target.value})}>{["planning","active","on_hold","completed",...(editing?["archived"]:[])].map(s=><option key={s} value={s}>{title(s)}</option>)}</select></label></div><button disabled={busy}>{busy?"Saving…":"Save Project"}</button> <button type="button" className="secondary" onClick={()=>SF(false)}>Cancel</button></form>;
 
  if(!ready)return <div className="auth">Loading BuildPilot…</div>;
 
@@ -160,6 +224,8 @@ export default function Home(){
  .v4-projecthero img{object-fit:contain;background:#1b344d}
  .v4-projecthero:after{background:linear-gradient(90deg,#071c3790,transparent 65%)}
 
+ .v4-project-tabs{display:none}
+
  @media(max-width:1050px){
  .v4{grid-template-columns:185px minmax(0,1fr)}
  .v4-feature{grid-template-columns:1fr}
@@ -188,10 +254,75 @@ export default function Home(){
  .v4 .v4-row>div{min-width:0;overflow-wrap:anywhere}
  .v4 .v4-projecthero img{object-fit:contain}
  .v4 .v4-form input,.v4 .v4-form select,.v4 textarea{font-size:16px}
+
+ .v4 .v4-project-tabs{
+ display:grid;
+ grid-template-columns:repeat(12,minmax(0,1fr));
+ gap:6px;
+ padding:8px;
+ margin:0 0 16px;
+ background:#fff;
+ border:1px solid #e0e7f2;
+ border-radius:17px;
+ box-shadow:0 3px 12px #173b6507;
+ }
+
+ .v4 .v4-project-tabs button{
+ grid-column:span 3;
+ display:flex;
+ flex-direction:column;
+ align-items:center;
+ justify-content:center;
+ gap:6px;
+ min-height:65px;
+ min-width:0;
+ width:100%;
+ margin:0!important;
+ padding:10px 3px!important;
+ border:0!important;
+ border-radius:12px!important;
+ background:#f6f9fe!important;
+ color:#314966!important;
+ font-size:11px!important;
+ font-weight:650!important;
+ line-height:1.2;
+ white-space:nowrap;
+ box-shadow:none!important;
+ }
+
+ .v4 .v4-project-tabs button:nth-child(n+5){
+ grid-column:span 4;
+ }
+
+ .v4 .v4-project-tabs button.selected{
+ background:#e0edff!important;
+ color:#0866ef!important;
+ }
+
+ .v4 .v4-project-tabs button:active{
+ transform:scale(.97);
+ }
+
+ .v4 .v4-project-tabs svg{
+ flex-shrink:0;
+ }
+
+ .v4 .v4-project-tabs button:disabled{
+ opacity:.55;
+ cursor:wait;
+ }
+
+ .v4 .v4-project-edit{
+ background:#e0edff!important;
+ color:#0866ef!important;
+ border:0!important;
+ border-radius:12px!important;
+ }
  }
 
  @media(max-width:360px){
  .v4-cards{grid-template-columns:1fr}
+ .v4 .v4-project-tabs button{font-size:10px!important}
  }
  `}</style>
 
@@ -249,8 +380,24 @@ export default function Home(){
  <h1>{current.name}</h1>
  <p className="v4-muted">{current.address||"No address added"} · {title(current.status)}</p>
  </div>
- <button onClick={()=>edit(current)}>Edit Project</button>
+ <button className="v4-project-edit" onClick={()=>edit(current)}>Edit Project</button>
  </div>
+
+ <nav className="v4-project-tabs" aria-label="Project navigation">
+ {projectTabs.map(([s,label])=>
+ <button
+ key={s}
+ type="button"
+ className={section===s?"selected":""}
+ aria-current={section===s?"page":undefined}
+ disabled={busy}
+ onClick={()=>switchProjectTab(current,s)}
+ >
+ <ProjectIcon section={s}/>
+ <span>{label}</span>
+ </button>
+ )}
+ </nav>
 
  <section className="v4-panel v4-finance">
  <div>Project Budget<strong>{money(current.budget)}</strong></div>
