@@ -10,7 +10,16 @@ type Props = {
   unit: number;
 };
 
-export default function ProjectNotes({
+export default function ProjectNotes(props: Props) {
+  return (
+    <NotesEditor
+      key={`${props.userId}:${props.projectId}:${props.unit}`}
+      {...props}
+    />
+  );
+}
+
+function NotesEditor({
   projectId,
   userId,
   unit
@@ -22,11 +31,16 @@ export default function ProjectNotes({
   const [failed, setFailed] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+
+  const localKey = "buildpilot-notes-" + userId;
+  const noteKey = projectId + ":" + unit;
+  const draftKey = "buildpilot-draft-" + userId + ":" + noteKey;
 
   useEffect(() => {
     let cancelled = false;
 
-    async function loadNotes() {
+    async function load() {
       setLoading(true);
       setFailed(false);
       setError("");
@@ -44,37 +58,40 @@ export default function ProjectNotes({
         if (error) throw error;
         if (cancelled) return;
 
-        let content = data?.content ?? "";
+        const saved = data?.content ?? "";
+        let content = saved;
 
-        if (!data) {
-          try {
+        try {
+          const draft = localStorage.getItem(draftKey);
+
+          if (draft !== null) {
+            content = draft;
+            setMessage("Unsaved draft recovered.");
+          } else if (!data) {
             const local = JSON.parse(
-              localStorage.getItem(
-                "buildpilot-notes-" + userId
-              ) || "{}"
+              localStorage.getItem(localKey) || "{}"
             );
 
-            content =
-              local[projectId + ":" + unit] || "";
+            content = local[noteKey] || "";
 
             if (content) {
               setMessage(
                 "Local notes recovered. Tap Save Notes to sync."
               );
             }
-          } catch {
-            content = "";
           }
+        } catch {
+          content = saved;
         }
 
+        setOriginal(saved);
         setNote(content);
-        setOriginal(data?.content ?? "");
       } catch (e) {
         if (!cancelled) {
           setFailed(true);
           setError(
             (e as { message?: string }).message ||
-              "Could not load notes."
+            "Could not load notes."
           );
         }
       } finally {
@@ -82,12 +99,12 @@ export default function ProjectNotes({
       }
     }
 
-    void loadNotes();
+    void load();
 
     return () => {
       cancelled = true;
     };
-  }, [projectId, userId, unit]);
+  }, [projectId, userId, unit, retry, draftKey, localKey, noteKey]);
 
   useEffect(() => {
     function warn(e: BeforeUnloadEvent) {
@@ -102,6 +119,19 @@ export default function ProjectNotes({
     return () =>
       window.removeEventListener("beforeunload", warn);
   }, [note, original]);
+
+  function changeNote(value: string) {
+    setNote(value);
+    setMessage("");
+
+    try {
+      localStorage.setItem(draftKey, value);
+    } catch {
+      setError(
+        "Local draft unavailable. Save before leaving."
+      );
+    }
+  }
 
   async function saveNotes() {
     if (loading || saving || failed) return;
@@ -132,11 +162,18 @@ export default function ProjectNotes({
       if (error) throw error;
 
       setOriginal(data.content);
+
+      try {
+        localStorage.removeItem(draftKey);
+      } catch {
+        // Cloud save has already succeeded.
+      }
+
       setMessage("Notes saved successfully.");
     } catch (e) {
       setError(
         (e as { message?: string }).message ||
-          "Could not save notes."
+        "Could not save notes."
       );
     } finally {
       setSaving(false);
@@ -167,15 +204,22 @@ export default function ProjectNotes({
         </p>
       )}
 
+      {failed && (
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => setRetry(x => x + 1)}
+        >
+          Retry
+        </button>
+      )}
+
       <textarea
         rows={8}
         value={note}
         disabled={loading || saving || failed}
         placeholder="Write your project notes here..."
-        onChange={(e) => {
-          setNote(e.target.value);
-          setMessage("");
-        }}
+        onChange={e => changeNote(e.target.value)}
         style={{
           width: "100%",
           boxSizing: "border-box",
@@ -198,16 +242,25 @@ export default function ProjectNotes({
         onClick={saveNotes}
         style={{
           minHeight: 44,
-          width: "100%"
+          width: "100%",
+          background: "#0866ef",
+          color: "#ffffff",
+          border: 0,
+          borderRadius: 11,
+          fontWeight: 650
         }}
       >
         {saving ? "Saving..." : "Save Notes"}
       </button>
 
       <p className="v4-muted">
-        {note !== original
+        {loading
+          ? "Connecting to cloud..."
+          : failed
+          ? "Cloud connection unavailable"
+          : note !== original
           ? "Unsaved changes"
-          : "Cloud storage · Synced when loaded"}
+          : "Cloud storage"}
       </p>
     </section>
   );
