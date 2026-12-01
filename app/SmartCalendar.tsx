@@ -1,1255 +1,1651 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import {useEffect,useMemo,useState} from "react";
+import type {FormEvent} from "react";
+import {supabase} from "../lib/supabase";
 
-type Project = {
-  id: string;
-  name: string;
-  status: string;
-  start_date?: string | null;
-  end_date?: string | null;
+type Project={
+ id:string;
+ name:string;
+ status:string;
+ start_date?:string|null;
+ end_date?:string|null;
 };
 
-type Task = {
-  project_id: string;
-  status: string;
-  title?: string;
-  name?: string;
-  due_date?: string | null;
+type Task={
+ project_id:string;
+ status:string;
+ title?:string;
+ name?:string;
+ due_date?:string|null;
 };
 
-type Props = {
-  projects: Project[];
-  tasks: Task[];
-  onOpenProject?: (id: string) => void;
+type Props={
+ projects:Project[];
+ tasks:Task[];
+ onOpenProject?:(id:string)=>void;
 };
 
-type View = "month" | "week" | "list";
+type Kind=
+ "task"|"inspection"|"overdue"|"deadline"|
+ "start"|"delivery"|"meeting"|"other";
 
-type EventType =
-  | "task"
-  | "inspection"
-  | "overdue"
-  | "deadline"
-  | "start";
+type CustomKind=
+ "task"|"inspection"|"deadline"|
+ "delivery"|"meeting"|"other";
 
-type CalendarEvent = {
-  id: string;
-  projectId: string;
-  projectName: string;
-  title: string;
-  date: string;
-  type: EventType;
+type View="month"|"week"|"list";
+
+type CloudEvent={
+ id:string;
+ user_id:string;
+ project_id:string;
+ title:string;
+ event_type:CustomKind;
+ event_date:string;
+ event_time:string|null;
+ description:string|null;
 };
 
-const colors: Record<EventType, string> = {
-  task: "#2563eb",
-  inspection: "#16a34a",
-  overdue: "#dc2626",
-  deadline: "#9333ea",
-  start: "#0891b2"
+type EventItem={
+ id:string;
+ projectId:string;
+ projectName:string;
+ title:string;
+ date:string;
+ type:Kind;
+ time?:string|null;
+ description?:string|null;
+ custom?:boolean;
 };
 
-const labels: Record<EventType, string> = {
-  task: "Tasks",
-  inspection: "Inspections",
-  overdue: "Overdue",
-  deadline: "Deadlines",
-  start: "Project Starts"
+const colors:Record<Kind,string>={
+ task:"#2563eb",
+ inspection:"#16a34a",
+ overdue:"#dc2626",
+ deadline:"#9333ea",
+ start:"#0891b2",
+ delivery:"#ea580c",
+ meeting:"#7c3aed",
+ other:"#64748b"
 };
 
-const weekdays = [
-  "Sun", "Mon", "Tue", "Wed",
-  "Thu", "Fri", "Sat"
+const labels:Record<Kind,string>={
+ task:"Tasks",
+ inspection:"Inspections",
+ overdue:"Overdue",
+ deadline:"Deadlines",
+ start:"Project Starts",
+ delivery:"Deliveries",
+ meeting:"Meetings",
+ other:"Other Events"
+};
+
+const customTypes:CustomKind[]=[
+ "inspection","task","delivery",
+ "meeting","deadline","other"
 ];
 
-function dateKey(d: Date) {
-  return `${d.getFullYear()}-${String(
-    d.getMonth() + 1
-  ).padStart(2, "0")}-${String(
-    d.getDate()
-  ).padStart(2, "0")}`;
+const weekdays=[
+ "Sun","Mon","Tue","Wed","Thu","Fri","Sat"
+];
+
+function day(d:Date){
+ return `${d.getFullYear()}-${String(
+ d.getMonth()+1
+ ).padStart(2,"0")}-${String(
+ d.getDate()
+ ).padStart(2,"0")}`;
 }
 
-function parseDate(s: string) {
-  return new Date(s.slice(0, 10) + "T12:00:00");
+function parse(s:string){
+ return new Date(s.slice(0,10)+"T12:00:00");
 }
 
-function addDays(d: Date, n: number) {
-  const next = new Date(d);
-  next.setDate(next.getDate() + n);
-  return next;
+function add(d:Date,n:number){
+ const x=new Date(d);
+ x.setDate(x.getDate()+n);
+ return x;
 }
 
-function weekStart(d: Date) {
-  return addDays(d, -d.getDay());
+function weekStart(d:Date){
+ return add(d,-d.getDay());
 }
 
-function formatDate(s: string) {
-  return parseDate(s).toLocaleDateString(
-    "en-US",
-    {
-      weekday: "short",
-      month: "short",
-      day: "numeric"
-    }
-  );
+function format(s:string){
+ return parse(s).toLocaleDateString("en-US",{
+ weekday:"short",
+ month:"short",
+ day:"numeric",
+ year:"numeric"
+ });
+}
+
+function formatTime(s?:string|null){
+ if(!s)return "All day";
+ const [h,m]=s.split(":").map(Number);
+ return `${h%12||12}:${String(m).padStart(2,"0")} ${h>=12?"PM":"AM"}`;
+}
+
+function emptyForm(date:string,projectId=""){
+ return {
+ project_id:projectId,
+ title:"",
+ event_type:"inspection" as CustomKind,
+ event_date:date,
+ event_time:"",
+ description:""
+ };
 }
 
 export default function SmartCalendar({
-  projects,
-  tasks,
-  onOpenProject
-}: Props) {
+ projects,tasks,onOpenProject
+}:Props){
 
-  const [view, setView] =
-    useState<View>("month");
+ const [view,setView]=useState<View>("month");
+ const [cursor,setCursor]=useState(()=>new Date());
+ const [selectedDay,setSelectedDay]=useState(()=>day(new Date()));
+ const [projectFilter,setProjectFilter]=useState("all");
+ const [typeFilter,setTypeFilter]=useState("all");
 
-  const [cursor, setCursor] =
-    useState(() => new Date());
+ const [cloud,setCloud]=useState<CloudEvent[]>([]);
+ const [userId,setUserId]=useState("");
+ const [loading,setLoading]=useState(true);
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState("");
+ const [message,setMessage]=useState("");
 
-  const [selectedDay, setSelectedDay] =
-    useState(() => dateKey(new Date()));
+ const [selectedEvent,setSelectedEvent]=useState<EventItem|null>(null);
+ const [editor,setEditor]=useState(false);
+ const [editing,setEditing]=useState<string|null>(null);
+ const [form,setForm]=useState(()=>emptyForm(day(new Date())));
 
-  const [projectFilter, setProjectFilter] =
-    useState("all");
+ const today=day(new Date());
 
-  const [typeFilter, setTypeFilter] =
-    useState("all");
+ const live=useMemo(
+ ()=>projects.filter(p=>p.status!=="archived"),
+ [projects]
+ );
 
-  const [selectedEvent, setSelectedEvent] =
-    useState<CalendarEvent | null>(null);
+ async function loadEvents(id:string){
 
-  const today = dateKey(new Date());
+ const rows:CloudEvent[]=[];
 
-  const live = useMemo(
-    () => projects.filter(
-      p => p.status !== "archived"
-    ),
-    [projects]
-  );
+ for(let offset=0;;offset+=500){
 
-  const events = useMemo(() => {
+ const {data,error}=await supabase
+ .from("calendar_events")
+ .select("*")
+ .eq("user_id",id)
+ .order("event_date")
+ .order("id")
+ .range(offset,offset+499);
 
-    const result: CalendarEvent[] = [];
+ if(error)throw error;
 
-    const projectMap = new Map(
-      live.map(p => [p.id, p])
-    );
+ rows.push(...(data||[]) as CloudEvent[]);
 
-    tasks.forEach((task, index) => {
+ if((data||[]).length<500)break;
 
-      const project = projectMap.get(
-        task.project_id
-      );
+ }
 
-      if (
-        !project ||
-        !task.due_date ||
-        task.status === "done"
-      ) return;
+ setCloud(rows);
 
-      const name =
-        task.title || task.name || "Task";
+ }
 
-      const due = task.due_date.slice(0, 10);
+ useEffect(()=>{
 
-      const type: EventType =
-        due < today
-          ? "overdue"
-          : /inspection/i.test(name)
-          ? "inspection"
-          : "task";
+ let active=true;
 
-      result.push({
-        id: `task-${index}`,
-        projectId: project.id,
-        projectName: project.name,
-        title: name,
-        date: due,
-        type
-      });
+ async function init(){
 
-    });
+ try{
 
-    live.forEach(project => {
+ const {data,error}=await supabase.auth.getUser();
 
-      if (project.start_date) {
+ if(error)throw error;
 
-        result.push({
-          id: `${project.id}-start`,
-          projectId: project.id,
-          projectName: project.name,
-          title: "Project Start",
-          date: project.start_date.slice(0, 10),
-          type: "start"
-        });
+ if(!data.user)throw Error("Please sign in again.");
 
-      }
+ if(!active)return;
 
-      if (project.end_date) {
+ setUserId(data.user.id);
 
-        result.push({
-          id: `${project.id}-deadline`,
-          projectId: project.id,
-          projectName: project.name,
-          title: "Project Deadline",
-          date: project.end_date.slice(0, 10),
-          type: "deadline"
-        });
+ await loadEvents(data.user.id);
 
-      }
+ }catch(e){
 
-    });
+ if(active)setError(
+ (e as {message?:string}).message||
+ "Could not load calendar events."
+ );
 
-    return result.sort(
-      (a, b) => a.date.localeCompare(b.date)
-    );
+ }finally{
 
-  }, [live, tasks, today]);
+ if(active)setLoading(false);
 
-  const filtered = events.filter(event =>
+ }
 
-    (
-      projectFilter === "all" ||
-      event.projectId === projectFilter
-    ) && (
-      typeFilter === "all" ||
-      event.type === typeFilter
-    )
+ }
 
-  );
+ void init();
 
-  const eventMap = new Map<
-    string,
-    CalendarEvent[]
-  >();
+ return()=>{active=false};
 
-  filtered.forEach(event => {
+ },[]);
 
-    const rows = eventMap.get(event.date) || [];
+ useEffect(()=>{
 
-    rows.push(event);
+ if(!userId)return;
 
-    eventMap.set(event.date, rows);
+ const refresh=()=>{
 
-  });
+ if(document.visibilityState==="visible"){
 
-  const firstOfMonth = new Date(
-    cursor.getFullYear(),
-    cursor.getMonth(),
-    1
-  );
+ void loadEvents(userId).catch(e=>
+ setError(e.message||"Calendar refresh failed.")
+ );
 
-  const firstCell = weekStart(firstOfMonth);
+ }
 
-  const monthDays = Array.from(
-    { length: 42 },
-    (_, i) => addDays(firstCell, i)
-  );
+ };
 
-  const weekDays = Array.from(
-    { length: 7 },
-    (_, i) => addDays(weekStart(cursor), i)
-  );
+ document.addEventListener("visibilitychange",refresh);
+ window.addEventListener("focus",refresh);
 
-  const monthPrefix = dateKey(cursor).slice(0, 7);
+ const timer=window.setInterval(refresh,60000);
 
-  const monthEvents = filtered.filter(
-    e => e.date.startsWith(monthPrefix)
-  );
+ return()=>{
 
-  const selectedEvents =
-    eventMap.get(selectedDay) || [];
+ document.removeEventListener("visibilitychange",refresh);
+ window.removeEventListener("focus",refresh);
+ window.clearInterval(timer);
 
-  const upcoming = filtered.filter(
-    e => e.date >= today
-  );
+ };
 
-  const overdue = filtered.filter(
-    e => e.type === "overdue"
-  );
+ },[userId]);
 
-  const inspections = upcoming.filter(
-    e => e.type === "inspection"
-  );
+ const events=useMemo(()=>{
 
-  const deadlines = upcoming.filter(
-    e => e.type === "deadline"
-  );
+ const result:EventItem[]=[];
 
-  const heading = view === "week"
-    ? `${formatDate(dateKey(weekDays[0]))} – ${formatDate(dateKey(weekDays[6]))}`
-    : cursor.toLocaleDateString(
-        "en-US",
-        {
-          month: "long",
-          year: "numeric"
-        }
-      );
+ const map=new Map(live.map(p=>[p.id,p]));
 
-  function move(direction: number) {
+ tasks.forEach((t,i)=>{
 
-    let next: Date;
+ const p=map.get(t.project_id);
 
-    if (view === "week") {
+ if(!p||!t.due_date||t.status==="done")return;
 
-      next = addDays(cursor, direction * 7);
+ const name=t.title||t.name||"Task";
+ const due=t.due_date.slice(0,10);
 
-    } else {
+ result.push({
+ id:`task-${i}`,
+ projectId:p.id,
+ projectName:p.name,
+ title:name,
+ date:due,
+ type:due<today?"overdue":
+ /inspection/i.test(name)?"inspection":"task"
+ });
 
-      next = new Date(
-        cursor.getFullYear(),
-        cursor.getMonth() + direction,
-        1
-      );
+ });
 
-    }
+ live.forEach(p=>{
 
-    setCursor(next);
-    setSelectedDay(dateKey(next));
+ if(p.start_date)result.push({
+ id:p.id+"-start",
+ projectId:p.id,
+ projectName:p.name,
+ title:"Project Start",
+ date:p.start_date.slice(0,10),
+ type:"start"
+ });
 
-  }
+ if(p.end_date)result.push({
+ id:p.id+"-deadline",
+ projectId:p.id,
+ projectName:p.name,
+ title:"Project Deadline",
+ date:p.end_date.slice(0,10),
+ type:"deadline"
+ });
 
-  function goToday() {
+ });
 
-    const now = new Date();
+ cloud.forEach(e=>{
 
-    setCursor(now);
-    setSelectedDay(dateKey(now));
+ const p=map.get(e.project_id);
 
-  }
+ if(!p)return;
 
-  function selectDay(d: Date) {
+ result.push({
+ id:e.id,
+ projectId:p.id,
+ projectName:p.name,
+ title:e.title,
+ date:e.event_date,
+ time:e.event_time,
+ description:e.description,
+ type:e.event_type,
+ custom:true
+ });
 
-    setSelectedDay(dateKey(d));
-    setCursor(d);
+ });
 
-  }
+ return result.sort((a,b)=>
+ a.date.localeCompare(b.date)||
+ (a.time||"").localeCompare(b.time||"")||
+ a.title.localeCompare(b.title)
+ );
 
-  function eventRow(event: CalendarEvent) {
+ },[live,tasks,cloud,today]);
 
-    return (
+ const filtered=events.filter(e=>
+ (projectFilter==="all"||e.projectId===projectFilter)&&
+ (typeFilter==="all"||e.type===typeFilter)
+ );
 
-      <button
-        type="button"
-        key={event.id}
-        className="sc-event-row"
-        onClick={() => setSelectedEvent(event)}
-      >
+ const upcoming=filtered.filter(e=>e.date>=today);
 
-        <span
-          className="sc-event-line"
-          style={{
-            background: colors[event.type]
-          }}
-        />
+ const overdue=filtered.filter(e=>e.type==="overdue");
 
-        <span className="sc-event-content">
+ const inspections=upcoming.filter(e=>e.type==="inspection");
 
-          <strong>{event.title}</strong>
+ const deadlines=upcoming.filter(e=>e.type==="deadline");
 
-          <small>{event.projectName}</small>
+ const selectedEvents=filtered.filter(e=>e.date===selectedDay);
 
-          <small>{formatDate(event.date)}</small>
+ const monthPrefix=day(cursor).slice(0,7);
 
-        </span>
+ const monthEvents=filtered.filter(e=>e.date.startsWith(monthPrefix));
 
-        <span
-          className="sc-event-tag"
-          style={{
-            color: colors[event.type]
-          }}
-        >
-          {labels[event.type]}
-        </span>
+ const first=new Date(cursor.getFullYear(),cursor.getMonth(),1);
 
-      </button>
+ const monthDays=Array.from(
+ {length:42},
+ (_,i)=>add(weekStart(first),i)
+ );
 
-    );
+ const weekDays=Array.from(
+ {length:7},
+ (_,i)=>add(weekStart(cursor),i)
+ );
 
-  }
+ const heading=view==="week"
+ ?`${format(day(weekDays[0]))} – ${format(day(weekDays[6]))}`
+ :cursor.toLocaleDateString("en-US",{
+ month:"long",year:"numeric"
+ });
 
-  return (
+ function move(n:number){
 
-    <section className="sc-calendar">
+ const next=view==="week"
+ ?add(cursor,n*7)
+ :new Date(cursor.getFullYear(),cursor.getMonth()+n,1);
 
-      <style>{`
+ setCursor(next);
+ setSelectedDay(day(next));
 
-        .sc-calendar {
-          color:#142744;
-          font-family:-apple-system,
-          BlinkMacSystemFont,
-          'Segoe UI',sans-serif;
-          min-width:0;
-        }
+ }
 
-        .sc-calendar * {
-          box-sizing:border-box;
-        }
+ function goToday(){
 
-        .sc-header {
-          margin-bottom:20px;
-        }
+ const now=new Date();
 
-        .sc-header h2 {
-          font-size:26px;
-          letter-spacing:-.8px;
-          margin:0 0 6px;
-        }
+ setCursor(now);
+ setSelectedDay(day(now));
 
-        .sc-muted {
-          color:#64748b;
-          font-size:13px;
-        }
-
-        .sc-stats {
-          display:grid;
-          grid-template-columns:
-          repeat(4,minmax(0,1fr));
-          gap:10px;
-          margin-bottom:16px;
-        }
-
-        .sc-stat {
-          background:#fff;
-          border:1px solid #e0e7f2;
-          border-radius:16px;
-          padding:14px;
-          min-width:0;
-        }
-
-        .sc-stat span {
-          color:#64748b;
-          font-size:12px;
-        }
-
-        .sc-stat strong {
-          display:block;
-          font-size:28px;
-          margin-top:7px;
-        }
-
-        .sc-panel {
-          background:white;
-          border:1px solid #e0e7f2;
-          border-radius:18px;
-          padding:16px;
-          margin-bottom:16px;
-          box-shadow:0 3px 12px #173b6507;
-          min-width:0;
-        }
-
-        .sc-toolbar {
-          display:flex;
-          justify-content:space-between;
-          align-items:center;
-          flex-wrap:wrap;
-          gap:12px;
-          margin-bottom:16px;
-        }
-
-        .sc-toolbar h3 {
-          margin:0;
-          font-size:19px;
-          color:#142744;
-        }
-
-        .sc-controls {
-          display:flex;
-          align-items:center;
-          gap:6px;
-          flex-wrap:wrap;
-        }
-
-        .sc-calendar button {
-          cursor:pointer;
-        }
-
-        .sc-controls button,
-        .sc-view button {
-          background:#edf3fc!important;
-          color:#24476e!important;
-          border:0!important;
-          border-radius:10px!important;
-          padding:10px 13px!important;
-          margin:0!important;
-          font-size:13px!important;
-          font-weight:650!important;
-          box-shadow:none!important;
-        }
-
-        .sc-controls button {
-          min-height:40px;
-        }
-
-        .sc-view {
-          display:flex;
-          gap:4px;
-          padding:4px;
-          background:#f0f4fa;
-          border-radius:13px;
-        }
-
-        .sc-view button.sc-active {
-          background:#0866ef!important;
-          color:white!important;
-        }
-
-        .sc-filters {
-          display:flex;
-          gap:10px;
-          flex-wrap:wrap;
-          margin-bottom:16px;
-        }
-
-        .sc-filters select {
-          flex:1 1 160px;
-          width:100%;
-          min-width:0;
-          padding:11px;
-          border:1px solid #dce5f2;
-          border-radius:11px;
-          background:#f8faff;
-          color:#142744;
-          font-size:16px;
-        }
-
-        .sc-grid {
-          display:grid;
-          grid-template-columns:
-          repeat(7,minmax(0,1fr));
-          border:1px solid #e1e8f2;
-          border-radius:12px;
-          overflow:hidden;
-        }
-
-        .sc-weekday {
-          padding:10px 2px;
-          text-align:center;
-          font-size:12px;
-          font-weight:700;
-          color:#64748b;
-          background:#f5f8fd;
-        }
-
-        .sc-calendar .sc-day {
-          position:relative;
-          display:flex;
-          flex-direction:column;
-          align-items:stretch;
-          justify-content:flex-start;
-          gap:4px;
-          min-width:0;
-          min-height:110px;
-          padding:7px!important;
-          margin:0!important;
-          background:#fff!important;
-          color:#142744!important;
-          border:0!important;
-          border-top:1px solid #e1e8f2!important;
-          border-right:1px solid #e1e8f2!important;
-          border-radius:0!important;
-          text-align:left;
-          overflow:hidden;
-          box-shadow:none!important;
-        }
-
-        .sc-calendar .sc-day.sc-outside {
-          background:#f7f9fc!important;
-          color:#a4afbd!important;
-        }
-
-        .sc-calendar .sc-day.sc-selected {
-          background:#edf4ff!important;
-          box-shadow:inset 0 0 0 2px #0866ef!important;
-        }
-
-        .sc-number {
-          display:grid;
-          place-items:center;
-          width:27px;
-          height:27px;
-          font-size:13px;
-          font-weight:700;
-          border-radius:50%;
-        }
-
-        .sc-today .sc-number {
-          background:#0866ef;
-          color:white;
-        }
-
-        .sc-chip {
-          display:block;
-          font-size:10px;
-          line-height:1.3;
-          padding:4px 5px;
-          border-left:3px solid;
-          border-radius:4px;
-          overflow:hidden;
-          text-overflow:ellipsis;
-          white-space:nowrap;
-          background:#f1f5fb;
-        }
-
-        .sc-dots {
-          display:none;
-          flex-wrap:wrap;
-          justify-content:center;
-          gap:4px;
-        }
-
-        .sc-dot {
-          width:7px;
-          height:7px;
-          border-radius:50%;
-        }
-
-        .sc-more {
-          color:#64748b;
-          font-size:10px;
-        }
-
-        .sc-legend {
-          display:flex;
-          flex-wrap:wrap;
-          gap:12px;
-          margin-top:15px;
-        }
-
-        .sc-legend-item {
-          display:flex;
-          align-items:center;
-          gap:5px;
-          font-size:11px;
-          color:#64748b;
-        }
-
-        .sc-event-row {
-          display:flex!important;
-          align-items:center;
-          width:100%;
-          min-width:0;
-          gap:12px;
-          text-align:left;
-          padding:12px!important;
-          margin:8px 0!important;
-          border:1px solid #e3eaf3!important;
-          border-radius:12px!important;
-          background:#f8faff!important;
-          color:#142744!important;
-          box-shadow:none!important;
-        }
-
-        .sc-event-line {
-          width:4px;
-          height:46px;
-          border-radius:4px;
-          flex-shrink:0;
-        }
-
-        .sc-event-content {
-          flex:1;
-          min-width:0;
-          overflow-wrap:anywhere;
-        }
-
-        .sc-event-content strong {
-          display:block;
-          font-size:14px;
-          margin-bottom:4px;
-        }
-
-        .sc-event-content small {
-          display:block;
-          color:#64748b;
-          font-size:12px;
-          margin-top:3px;
-        }
-
-        .sc-event-tag {
-          font-size:11px;
-          font-weight:700;
-          text-align:right;
-        }
-
-        .sc-agenda-title {
-          font-size:17px;
-          margin:0 0 12px;
-        }
-
-        .sc-modal {
-          position:fixed;
-          inset:0;
-          z-index:10000;
-          background:#10244988;
-          display:grid;
-          place-items:center;
-          padding:20px;
-        }
-
-        .sc-dialog {
-          background:white;
-          width:100%;
-          max-width:440px;
-          border-radius:20px;
-          padding:22px;
-          box-shadow:0 20px 60px #0002;
-        }
-
-        .sc-dialog h3 {
-          margin:12px 0;
-          font-size:21px;
-        }
-
-        .sc-dialog p {
-          color:#64748b;
-        }
-
-        .sc-dialog-actions {
-          display:flex;
-          gap:10px;
-          margin-top:20px;
-        }
-
-        .sc-dialog-actions button {
-          flex:1;
-          min-height:44px;
-          border:0!important;
-          border-radius:11px!important;
-        }
-
-        .sc-primary {
-          background:#0866ef!important;
-          color:white!important;
-        }
-
-        .sc-secondary {
-          background:#edf3fc!important;
-          color:#24476e!important;
-        }
-
-        @media(max-width:700px) {
-
-          .sc-header h2 {
-            font-size:23px;
-          }
-
-          .sc-stats {
-            grid-template-columns:
-            repeat(2,minmax(0,1fr));
-          }
-
-          .sc-stat {
-            padding:12px;
-          }
-
-          .sc-stat strong {
-            font-size:25px;
-          }
-
-          .sc-panel {
-            padding:10px;
-            border-radius:15px;
-          }
-
-          .sc-toolbar {
-            gap:10px;
-          }
-
-          .sc-toolbar h3 {
-            font-size:17px;
-          }
-
-          .sc-view {
-            width:100%;
-          }
-
-          .sc-view button {
-            flex:1;
-            min-height:40px;
-          }
-
-          .sc-calendar .sc-day {
-            min-height:58px;
-            align-items:center;
-            padding:5px 2px!important;
-          }
-
-          .sc-weekday {
-            font-size:10px;
-          }
-
-          .sc-number {
-            width:25px;
-            height:25px;
-            font-size:12px;
-          }
-
-          .sc-chip {
-            display:none;
-          }
-
-          .sc-dots {
-            display:flex;
-          }
-
-          .sc-more {
-            font-size:9px;
-          }
-
-          .sc-event-row {
-            gap:8px;
-            padding:10px!important;
-          }
-
-          .sc-event-tag {
-            font-size:10px;
-          }
-
-        }
-
-      `}</style>
-
-      <header className="sc-header">
-
-        <h2>Calendar & Schedule</h2>
-
-        <span className="sc-muted">
-          Your construction schedule at a glance.
-        </span>
-
-      </header>
-
-      <div className="sc-stats">
-
-        <div className="sc-stat">
-
-          <span>Upcoming Tasks</span>
-
-          <strong style={{ color: "#2563eb" }}>
-            {upcoming.filter(
-              e => e.type === "task"
-            ).length}
-          </strong>
-
-        </div>
-
-        <div className="sc-stat">
-
-          <span>Inspections</span>
-
-          <strong style={{ color: "#16a34a" }}>
-            {inspections.length}
-          </strong>
-
-        </div>
-
-        <div className="sc-stat">
-
-          <span>Overdue</span>
-
-          <strong style={{ color: "#dc2626" }}>
-            {overdue.length}
-          </strong>
-
-        </div>
-
-        <div className="sc-stat">
-
-          <span>Deadlines</span>
-
-          <strong style={{ color: "#9333ea" }}>
-            {deadlines.length}
-          </strong>
-
-        </div>
-
-      </div>
-
-      <div className="sc-panel">
-
-        <div className="sc-toolbar">
-
-          <h3>{heading}</h3>
-
-          <div className="sc-controls">
-
-            <button
-              type="button"
-              aria-label="Previous period"
-              onClick={() => move(-1)}
-            >
-              ‹
-            </button>
-
-            <button
-              type="button"
-              onClick={goToday}
-            >
-              Today
-            </button>
-
-            <button
-              type="button"
-              aria-label="Next period"
-              onClick={() => move(1)}
-            >
-              ›
-            </button>
-
-          </div>
-
-          <div className="sc-view">
-
-            {([
-              ["month", "Month"],
-              ["week", "Week"],
-              ["list", "List"]
-            ] as const).map(([value, label]) => (
-
-              <button
-                key={value}
-                type="button"
-                className={
-                  view === value ? "sc-active" : ""
-                }
-                onClick={() => setView(value)}
-              >
-                {label}
-              </button>
-
-            ))}
-
-          </div>
-
-        </div>
-
-        <div className="sc-filters">
-
-          <select
-            aria-label="Filter projects"
-            value={projectFilter}
-            onChange={e =>
-              setProjectFilter(e.target.value)
-            }
-          >
-
-            <option value="all">
-              All Projects
-            </option>
-
-            {live.map(project => (
-
-              <option
-                key={project.id}
-                value={project.id}
-              >
-                {project.name}
-              </option>
-
-            ))}
-
-          </select>
-
-          <select
-            aria-label="Filter event types"
-            value={typeFilter}
-            onChange={e =>
-              setTypeFilter(e.target.value)
-            }
-          >
-
-            <option value="all">
-              All Event Types
-            </option>
-
-            {Object.entries(labels).map(
-              ([key, label]) => (
-
-                <option key={key} value={key}>
-                  {label}
-                </option>
-
-              )
-            )}
-
-          </select>
-
-        </div>
-
-        {view !== "list" ? (
-
-          <div className="sc-grid">
-
-            {weekdays.map(name => (
-
-              <div
-                key={name}
-                className="sc-weekday"
-              >
-                {name}
-              </div>
-
-            ))}
-
-            {(view === "month"
-              ? monthDays
-              : weekDays
-            ).map(d => {
-
-              const key = dateKey(d);
-
-              const rows = eventMap.get(key) || [];
-
-              const outside =
-                view === "month" &&
-                d.getMonth() !== cursor.getMonth();
-
-              const classes = [
-                "sc-day",
-                outside ? "sc-outside" : "",
-                key === today ? "sc-today" : "",
-                key === selectedDay
-                  ? "sc-selected"
-                  : ""
-              ].join(" ");
-
-              return (
-
-                <button
-                  type="button"
-                  key={key}
-                  className={classes}
-                  aria-label={`${formatDate(key)}, ${rows.length} events`}
-                  onClick={() => selectDay(d)}
-                >
-
-                  <span className="sc-number">
-                    {d.getDate()}
-                  </span>
-
-                  {rows.slice(0, 3).map(event => (
-
-                    <span
-                      key={event.id}
-                      className="sc-chip"
-                      style={{
-                        borderColor:
-                          colors[event.type],
-                        color:
-                          colors[event.type]
-                      }}
-                    >
-                      {event.title}
-                    </span>
-
-                  ))}
-
-                  <span className="sc-dots">
-
-                    {rows.slice(0, 4).map(event => (
-
-                      <span
-                        key={event.id}
-                        className="sc-dot"
-                        style={{
-                          background:
-                            colors[event.type]
-                        }}
-                      />
-
-                    ))}
-
-                  </span>
-
-                  {rows.length > 3 && (
-
-                    <span className="sc-more">
-                      +{rows.length - 3}
-                    </span>
-
-                  )}
-
-                </button>
-
-              );
-
-            })}
-
-          </div>
-
-        ) : (
-
-          <div>
-
-            <h3 className="sc-agenda-title">
-              Monthly Agenda
-            </h3>
-
-            {monthEvents.map(eventRow)}
-
-            {!monthEvents.length && (
-
-              <p className="sc-muted">
-                No scheduled events this month.
-              </p>
-
-            )}
-
-          </div>
-
-        )}
-
-        <div className="sc-legend">
-
-          {Object.entries(labels).map(
-            ([key, label]) => (
-
-              <span
-                key={key}
-                className="sc-legend-item"
-              >
-
-                <i
-                  className="sc-dot"
-                  style={{
-                    background:
-                      colors[key as EventType]
-                  }}
-                />
-
-                {label}
-
-              </span>
-
-            )
-          )}
-
-        </div>
-
-      </div>
-
-      {view !== "list" && (
-
-        <div className="sc-panel">
-
-          <h3 className="sc-agenda-title">
-
-            {formatDate(selectedDay)}
-
-            {" · "}
-
-            {selectedEvents.length} events
-
-          </h3>
-
-          {selectedEvents.map(eventRow)}
-
-          {!selectedEvents.length && (
-
-            <p className="sc-muted">
-              No scheduled events for this day.
-            </p>
-
-          )}
-
-        </div>
-
-      )}
-
-      <div className="sc-panel">
-
-        <h3 className="sc-agenda-title">
-          Coming Up Next
-        </h3>
-
-        {upcoming.slice(0, 8).map(eventRow)}
-
-        {!upcoming.length && (
-
-          <p className="sc-muted">
-            No upcoming events.
-          </p>
-
-        )}
-
-      </div>
-
-      {selectedEvent && (
-
-        <div
-          className="sc-modal"
-          onClick={() => setSelectedEvent(null)}
-        >
-
-          <div
-            className="sc-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Event details"
-            onClick={e => e.stopPropagation()}
-          >
-
-            <span
-              style={{
-                color: colors[selectedEvent.type],
-                fontWeight: 700,
-                fontSize: 13
-              }}
-            >
-              {labels[selectedEvent.type]}
-            </span>
-
-            <h3>{selectedEvent.title}</h3>
-
-            <p>{selectedEvent.projectName}</p>
-
-            <p>{formatDate(selectedEvent.date)}</p>
-
-            <div className="sc-dialog-actions">
-
-              <button
-                type="button"
-                className="sc-secondary"
-                onClick={() =>
-                  setSelectedEvent(null)
-                }
-              >
-                Close
-              </button>
-
-              {onOpenProject && (
-
-                <button
-                  type="button"
-                  className="sc-primary"
-                  onClick={() => {
-
-                    onOpenProject(
-                      selectedEvent.projectId
-                    );
-
-                    setSelectedEvent(null);
-
-                  }}
-                >
-                  Open Project
-                </button>
-
-              )}
-
-            </div>
-
-          </div>
-
-        </div>
-
-      )}
-
-    </section>
-
-  );
+ }
+
+ function createEvent(){
+
+ if(!live.length){
+ setError("Create a project before adding an event.");
+ return;
+ }
+
+ setError("");
+ setMessage("");
+ setEditing(null);
+ setSelectedEvent(null);
+
+ setForm(emptyForm(
+ selectedDay,
+ projectFilter!=="all"&&live.some(p=>p.id===projectFilter)
+ ?projectFilter:live[0].id
+ ));
+
+ setEditor(true);
+
+ }
+
+ function editEvent(e:EventItem){
+
+ const row=cloud.find(x=>x.id===e.id);
+
+ if(!row)return;
+
+ setError("");
+ setMessage("");
+ setEditing(row.id);
+
+ setForm({
+ project_id:row.project_id,
+ title:row.title,
+ event_type:row.event_type,
+ event_date:row.event_date,
+ event_time:row.event_time?.slice(0,5)||"",
+ description:row.description||""
+ });
+
+ setSelectedEvent(null);
+ setEditor(true);
+
+ }
+
+ async function saveEvent(e:FormEvent){
+
+ e.preventDefault();
+
+ if(!userId||busy)return;
+
+ if(!form.title.trim()||
+ !form.event_date||
+ !live.some(p=>p.id===form.project_id)){
+
+ setError("Enter a title, date and valid project.");
+ return;
+
+ }
+
+ setBusy(true);
+ setError("");
+ setMessage("");
+
+ try{
+
+ const payload={
+ user_id:userId,
+ project_id:form.project_id,
+ title:form.title.trim(),
+ event_type:form.event_type,
+ event_date:form.event_date,
+ event_time:form.event_time||null,
+ description:form.description.trim()||null,
+ updated_at:new Date().toISOString()
+ };
+
+ const result=editing
+ ?await supabase
+ .from("calendar_events")
+ .update(payload)
+ .eq("id",editing)
+ .eq("user_id",userId)
+ .select()
+ .single()
+ :await supabase
+ .from("calendar_events")
+ .insert(payload)
+ .select()
+ .single();
+
+ if(result.error)throw result.error;
+
+ const saved=result.data as CloudEvent;
+
+ setCloud(rows=>[
+ ...rows.filter(x=>x.id!==saved.id),
+ saved
+ ]);
+
+ setSelectedDay(form.event_date);
+ setCursor(parse(form.event_date));
+ setProjectFilter("all");
+ setTypeFilter("all");
+
+ setEditor(false);
+ setEditing(null);
+ setMessage("Event saved successfully.");
+
+ }catch(e){
+
+ setError(
+ (e as {message?:string}).message||
+ "Could not save event."
+ );
+
+ }finally{
+
+ setBusy(false);
+
+ }
+
+ }
+
+ async function deleteEvent(e:EventItem){
+
+ if(!e.custom||!userId||busy)return;
+
+ if(!window.confirm(`Delete "${e.title}"?`))return;
+
+ setBusy(true);
+ setError("");
+ setMessage("");
+
+ try{
+
+ const {error}=await supabase
+ .from("calendar_events")
+ .delete()
+ .eq("id",e.id)
+ .eq("user_id",userId)
+ .select("id")
+ .single();
+
+ if(error)throw error;
+
+ setCloud(rows=>rows.filter(x=>x.id!==e.id));
+ setSelectedEvent(null);
+ setMessage("Event deleted successfully.");
+
+ }catch(e){
+
+ setError(
+ (e as {message?:string}).message||
+ "Could not delete event."
+ );
+
+ }finally{
+
+ setBusy(false);
+
+ }
+
+ }
+
+ function eventRow(e:EventItem){
+
+ return <button
+ key={e.id}
+ type="button"
+ className="sc-event"
+ onClick={()=>{
+ setError("");
+ setSelectedEvent(e);
+ }}>
+
+ <span className="sc-line"
+ style={{background:colors[e.type]}}/>
+
+ <span className="sc-content">
+
+ <strong>{e.title}</strong>
+
+ <small>{e.projectName}</small>
+
+ <small>
+ {format(e.date)} · {formatTime(e.time)}
+ </small>
+
+ </span>
+
+ <span className="sc-tag"
+ style={{color:colors[e.type]}}>
+ {labels[e.type]}
+ </span>
+
+ </button>;
+
+ }
+
+ return <section className="sc-calendar">
+
+ <style>{`
+
+ .sc-calendar{
+ color:#142744;
+ font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+ min-width:0;
+ }
+
+ .sc-calendar *{box-sizing:border-box}
+
+ .sc-header{
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ gap:12px;
+ flex-wrap:wrap;
+ margin-bottom:20px;
+ }
+
+ .sc-calendar .sc-header h2{
+ font-size:26px;
+ letter-spacing:-.8px;
+ margin:0 0 6px;
+ }
+
+ .sc-muted{
+ color:#64748b;
+ font-size:13px;
+ }
+
+ .sc-stats{
+ display:grid;
+ grid-template-columns:repeat(4,minmax(0,1fr));
+ gap:10px;
+ margin-bottom:16px;
+ }
+
+ .sc-stat{
+ background:white;
+ border:1px solid #e0e7f2;
+ border-radius:16px;
+ padding:14px;
+ min-width:0;
+ }
+
+ .sc-stat span{
+ color:#64748b;
+ font-size:12px;
+ }
+
+ .sc-stat strong{
+ display:block;
+ font-size:28px;
+ margin-top:7px;
+ }
+
+ .sc-panel{
+ background:white;
+ border:1px solid #e0e7f2;
+ border-radius:18px;
+ padding:16px;
+ margin-bottom:16px;
+ min-width:0;
+ box-shadow:0 3px 12px #173b6507;
+ }
+
+ .sc-toolbar{
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ gap:12px;
+ flex-wrap:wrap;
+ margin-bottom:16px;
+ }
+
+ .sc-toolbar h3{
+ margin:0;
+ font-size:19px;
+ }
+
+ .sc-controls,.sc-view{
+ display:flex;
+ align-items:center;
+ gap:5px;
+ }
+
+ .sc-calendar button{
+ cursor:pointer;
+ }
+
+ .sc-calendar .sc-button{
+ background:#edf3fc!important;
+ color:#24476e!important;
+ border:0!important;
+ border-radius:11px!important;
+ padding:11px 14px!important;
+ margin:0!important;
+ font-size:13px!important;
+ font-weight:650!important;
+ min-height:42px;
+ box-shadow:none!important;
+ }
+
+ .sc-calendar .sc-primary{
+ background:#0866ef!important;
+ color:white!important;
+ }
+
+ .sc-calendar .sc-danger{
+ background:#fff0ef!important;
+ color:#c62828!important;
+ }
+
+ .sc-calendar button:disabled{
+ opacity:.5;
+ cursor:wait;
+ }
+
+ .sc-view{
+ background:#f0f4fa;
+ border-radius:13px;
+ padding:4px;
+ }
+
+ .sc-view .sc-button{
+ flex:1;
+ }
+
+ .sc-filters{
+ display:flex;
+ flex-wrap:wrap;
+ gap:10px;
+ margin-bottom:16px;
+ }
+
+ .sc-filters select{
+ flex:1 1 140px;
+ width:100%;
+ min-width:0;
+ }
+
+ .sc-calendar input,
+ .sc-calendar select,
+ .sc-calendar textarea{
+ border:1px solid #dce5f2!important;
+ border-radius:11px!important;
+ padding:11px!important;
+ background:#f8faff!important;
+ color:#142744!important;
+ font-size:16px!important;
+ }
+
+ .sc-grid{
+ display:grid;
+ grid-template-columns:repeat(7,minmax(0,1fr));
+ border:1px solid #e1e8f2;
+ border-radius:12px;
+ overflow:hidden;
+ }
+
+ .sc-weekday{
+ text-align:center;
+ padding:10px 2px;
+ font-size:12px;
+ font-weight:700;
+ color:#64748b;
+ background:#f5f8fd;
+ }
+
+ .sc-calendar .sc-day{
+ display:flex;
+ flex-direction:column;
+ align-items:stretch;
+ justify-content:flex-start;
+ gap:4px;
+ min-width:0;
+ min-height:110px;
+ padding:7px!important;
+ margin:0!important;
+ background:white!important;
+ color:#142744!important;
+ border:0!important;
+ border-top:1px solid #e1e8f2!important;
+ border-right:1px solid #e1e8f2!important;
+ border-radius:0!important;
+ text-align:left;
+ overflow:hidden;
+ box-shadow:none!important;
+ }
+
+ .sc-calendar .sc-outside{
+ background:#f7f9fc!important;
+ color:#a4afbd!important;
+ }
+
+ .sc-calendar .sc-selected{
+ background:#edf4ff!important;
+ box-shadow:inset 0 0 0 2px #0866ef!important;
+ }
+
+ .sc-number{
+ display:grid;
+ place-items:center;
+ width:27px;
+ height:27px;
+ font-size:13px;
+ font-weight:700;
+ border-radius:50%;
+ }
+
+ .sc-today .sc-number{
+ background:#0866ef;
+ color:white;
+ }
+
+ .sc-chip{
+ display:block;
+ font-size:10px;
+ line-height:1.3;
+ padding:4px 5px;
+ border-left:3px solid;
+ border-radius:4px;
+ overflow:hidden;
+ text-overflow:ellipsis;
+ white-space:nowrap;
+ background:#f1f5fb;
+ }
+
+ .sc-dots{
+ display:none;
+ flex-wrap:wrap;
+ justify-content:center;
+ gap:4px;
+ }
+
+ .sc-dot{
+ width:7px;
+ height:7px;
+ border-radius:50%;
+ display:inline-block;
+ flex-shrink:0;
+ }
+
+ .sc-more{
+ color:#64748b;
+ font-size:10px;
+ }
+
+ .sc-legend{
+ display:flex;
+ flex-wrap:wrap;
+ gap:12px;
+ margin-top:15px;
+ }
+
+ .sc-legend span{
+ display:flex;
+ align-items:center;
+ gap:5px;
+ font-size:11px;
+ color:#64748b;
+ }
+
+ .sc-calendar .sc-event{
+ display:flex!important;
+ align-items:center;
+ gap:12px;
+ width:100%;
+ min-width:0;
+ text-align:left;
+ padding:12px!important;
+ margin:8px 0!important;
+ border:1px solid #e3eaf3!important;
+ border-radius:12px!important;
+ background:#f8faff!important;
+ color:#142744!important;
+ box-shadow:none!important;
+ }
+
+ .sc-line{
+ width:4px;
+ height:46px;
+ border-radius:4px;
+ flex-shrink:0;
+ }
+
+ .sc-content{
+ flex:1;
+ min-width:0;
+ overflow-wrap:anywhere;
+ }
+
+ .sc-content strong{
+ display:block;
+ font-size:14px;
+ margin-bottom:4px;
+ }
+
+ .sc-content small{
+ display:block;
+ color:#64748b;
+ font-size:12px;
+ margin-top:3px;
+ }
+
+ .sc-tag{
+ font-size:11px;
+ font-weight:700;
+ text-align:right;
+ }
+
+ .sc-agenda{
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ gap:10px;
+ flex-wrap:wrap;
+ margin-bottom:12px;
+ }
+
+ .sc-agenda h3{
+ font-size:17px;
+ margin:0;
+ }
+
+ .sc-modal{
+ position:fixed;
+ inset:0;
+ z-index:20000;
+ background:#10244988;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ padding:16px;
+ overflow:auto;
+ }
+
+ .sc-dialog{
+ background:white;
+ width:100%;
+ max-width:500px;
+ max-height:85dvh;
+ overflow:auto;
+ border-radius:20px;
+ padding:20px;
+ box-shadow:0 20px 60px #0002;
+ }
+
+ .sc-dialog h3{
+ margin:0 0 16px;
+ font-size:22px;
+ }
+
+ .sc-dialog p{
+ color:#64748b;
+ overflow-wrap:anywhere;
+ white-space:pre-wrap;
+ }
+
+ .sc-form{
+ display:grid;
+ gap:13px;
+ }
+
+ .sc-form label{
+ display:grid;
+ gap:6px;
+ font-size:13px;
+ font-weight:650;
+ min-width:0;
+ }
+
+ .sc-form input,
+ .sc-form select,
+ .sc-form textarea{
+ width:100%;
+ min-width:0;
+ }
+
+ .sc-form textarea{
+ min-height:90px;
+ resize:vertical;
+ }
+
+ .sc-formrow{
+ display:grid;
+ grid-template-columns:1fr 1fr;
+ gap:10px;
+ min-width:0;
+ }
+
+ .sc-actions{
+ display:flex;
+ flex-wrap:wrap;
+ gap:8px;
+ margin-top:16px;
+ }
+
+ .sc-actions button{
+ flex:1 1 100px;
+ }
+
+ .sc-error{
+ background:#fff0ef;
+ color:#b42318;
+ padding:12px;
+ border-radius:10px;
+ font-size:13px;
+ overflow-wrap:anywhere;
+ }
+
+ .sc-success{
+ background:#e5f7ed;
+ color:#137346;
+ padding:12px;
+ border-radius:10px;
+ font-size:13px;
+ }
+
+ .sc-cloud{
+ display:flex;
+ align-items:center;
+ gap:6px;
+ color:#15803d;
+ font-size:12px;
+ margin-bottom:12px;
+ }
+
+ @media(max-width:700px){
+
+ .sc-calendar .sc-header h2{
+ font-size:23px;
+ }
+
+ .sc-header{
+ align-items:flex-start;
+ }
+
+ .sc-stats{
+ grid-template-columns:repeat(2,minmax(0,1fr));
+ }
+
+ .sc-stat{padding:12px}
+
+ .sc-stat strong{font-size:25px}
+
+ .sc-panel{
+ padding:10px;
+ border-radius:15px;
+ }
+
+ .sc-toolbar h3{font-size:17px}
+
+ .sc-view{width:100%}
+
+ .sc-calendar .sc-day{
+ min-height:58px;
+ align-items:center;
+ padding:5px 2px!important;
+ }
+
+ .sc-weekday{font-size:10px}
+
+ .sc-number{
+ width:25px;
+ height:25px;
+ font-size:12px;
+ }
+
+ .sc-chip{display:none}
+
+ .sc-dots{display:flex}
+
+ .sc-more{font-size:9px}
+
+ .sc-calendar .sc-event{
+ gap:8px;
+ padding:10px!important;
+ }
+
+ .sc-tag{font-size:10px}
+
+ .sc-dialog{
+ padding:16px;
+ max-height:80dvh;
+ }
+
+ .sc-formrow{
+ grid-template-columns:1fr;
+ }
+
+ }
+
+ `}</style>
+
+ <header className="sc-header">
+
+ <div>
+
+ <h2>Calendar & Schedule</h2>
+
+ <span className="sc-muted">
+ Your construction schedule at a glance.
+ </span>
+
+ </div>
+
+ <button
+ type="button"
+ className="sc-button sc-primary"
+ disabled={loading||busy||!userId}
+ onClick={createEvent}>
+ ＋ Add Event
+ </button>
+
+ </header>
+
+ <div className="sc-cloud">
+
+ {loading?"Loading cloud events…":
+ error?"Check calendar status":
+ userId?"☁ Cloud storage enabled":"Not connected"}
+
+ </div>
+
+ {error&&!editor&&!selectedEvent&&
+ <p className="sc-error" role="alert">{error}</p>}
+
+ {message&&
+ <p className="sc-success" role="status">{message}</p>}
+
+ <div className="sc-stats">
+
+ {[
+ ["Upcoming Tasks",upcoming.filter(e=>e.type==="task").length,"#2563eb"],
+ ["Inspections",inspections.length,"#16a34a"],
+ ["Overdue",overdue.length,"#dc2626"],
+ ["Deadlines",deadlines.length,"#9333ea"]
+ ].map(([label,count,color])=>
+
+ <div className="sc-stat" key={label}>
+
+ <span>{label}</span>
+
+ <strong style={{color:String(color)}}>
+ {count}
+ </strong>
+
+ </div>
+
+ )}
+
+ </div>
+
+ <div className="sc-panel">
+
+ <div className="sc-toolbar">
+
+ <h3>{heading}</h3>
+
+ <div className="sc-controls">
+
+ <button
+ type="button"
+ className="sc-button"
+ aria-label="Previous period"
+ onClick={()=>move(-1)}>
+ ‹
+ </button>
+
+ <button
+ type="button"
+ className="sc-button"
+ onClick={goToday}>
+ Today
+ </button>
+
+ <button
+ type="button"
+ className="sc-button"
+ aria-label="Next period"
+ onClick={()=>move(1)}>
+ ›
+ </button>
+
+ </div>
+
+ <div className="sc-view">
+
+ {([
+ ["month","Month"],
+ ["week","Week"],
+ ["list","List"]
+ ] as const).map(([value,label])=>
+
+ <button
+ type="button"
+ key={value}
+ className={"sc-button "+(
+ view===value?"sc-primary":""
+ )}
+ onClick={()=>setView(value)}>
+ {label}
+ </button>
+
+ )}
+
+ </div>
+
+ </div>
+
+ <div className="sc-filters">
+
+ <select
+ aria-label="Filter projects"
+ value={projectFilter}
+ onChange={e=>setProjectFilter(e.target.value)}>
+
+ <option value="all">All Projects</option>
+
+ {live.map(p=>
+ <option key={p.id} value={p.id}>
+ {p.name}
+ </option>
+ )}
+
+ </select>
+
+ <select
+ aria-label="Filter event types"
+ value={typeFilter}
+ onChange={e=>setTypeFilter(e.target.value)}>
+
+ <option value="all">All Event Types</option>
+
+ {Object.entries(labels).map(([key,label])=>
+ <option key={key} value={key}>
+ {label}
+ </option>
+ )}
+
+ </select>
+
+ </div>
+
+ {view!=="list"?<div className="sc-grid">
+
+ {weekdays.map(w=>
+ <div className="sc-weekday" key={w}>
+ {w}
+ </div>
+ )}
+
+ {(view==="month"?monthDays:weekDays).map(d=>{
+
+ const key=day(d);
+
+ const rows=filtered.filter(e=>e.date===key);
+
+ const classes=[
+ "sc-day",
+ view==="month"&&d.getMonth()!==cursor.getMonth()
+ ?"sc-outside":"",
+ key===today?"sc-today":"",
+ key===selectedDay?"sc-selected":""
+ ].join(" ");
+
+ return <button
+ key={key}
+ type="button"
+ className={classes}
+ aria-label={`${format(key)}, ${rows.length} events`}
+ onClick={()=>{
+ setSelectedDay(key);
+ setCursor(d);
+ }}>
+
+ <span className="sc-number">
+ {d.getDate()}
+ </span>
+
+ {rows.slice(0,3).map(e=>
+
+ <span
+ key={e.id}
+ className="sc-chip"
+ style={{
+ color:colors[e.type],
+ borderColor:colors[e.type]
+ }}>
+
+ {e.time?formatTime(e.time)+" ":""}
+ {e.title}
+
+ </span>
+
+ )}
+
+ <span className="sc-dots">
+
+ {rows.slice(0,3).map(e=>
+
+ <i
+ key={e.id}
+ className="sc-dot"
+ style={{background:colors[e.type]}}
+ />
+
+ )}
+
+ </span>
+
+ {rows.length>3&&
+ <span className="sc-more">
+ +{rows.length-3}
+ </span>}
+
+ </button>;
+
+ })}
+
+ </div>:<div>
+
+ <div className="sc-agenda">
+ <h3>Monthly Agenda</h3>
+ </div>
+
+ {monthEvents.map(eventRow)}
+
+ {!monthEvents.length&&
+ <p className="sc-muted">
+ No scheduled events this month.
+ </p>}
+
+ </div>}
+
+ <div className="sc-legend">
+
+ {Object.entries(labels).map(([key,label])=>
+
+ <span key={key}>
+
+ <i
+ className="sc-dot"
+ style={{background:colors[key as Kind]}}
+ />
+
+ {label}
+
+ </span>
+
+ )}
+
+ </div>
+
+ </div>
+
+ {view!=="list"&&<div className="sc-panel">
+
+ <div className="sc-agenda">
+
+ <h3>{format(selectedDay)}</h3>
+
+ <button
+ type="button"
+ className="sc-button sc-primary"
+ disabled={loading||busy||!userId}
+ onClick={createEvent}>
+ ＋ Add Event
+ </button>
+
+ </div>
+
+ {selectedEvents.map(eventRow)}
+
+ {!selectedEvents.length&&
+ <p className="sc-muted">
+ No scheduled events for this day.
+ </p>}
+
+ </div>}
+
+ <div className="sc-panel">
+
+ <div className="sc-agenda">
+ <h3>Coming Up Next</h3>
+ </div>
+
+ {upcoming.slice(0,8).map(eventRow)}
+
+ {!upcoming.length&&
+ <p className="sc-muted">
+ No upcoming events.
+ </p>}
+
+ </div>
+
+ {editor&&<div className="sc-modal">
+
+ <div
+ className="sc-dialog"
+ role="dialog"
+ aria-modal="true"
+ aria-label={editing?"Edit event":"Add event"}>
+
+ <h3>{editing?"Edit Event":"New Event"}</h3>
+
+ {error&&
+ <p className="sc-error" role="alert">{error}</p>}
+
+ <form className="sc-form" onSubmit={saveEvent}>
+
+ <label>
+
+ Event Title
+
+ <input
+ required
+ maxLength={200}
+ placeholder="e.g. Electrical Inspection"
+ value={form.title}
+ onChange={e=>setForm({
+ ...form,title:e.target.value
+ })}
+ />
+
+ </label>
+
+ <label>
+
+ Project
+
+ <select
+ required
+ value={form.project_id}
+ onChange={e=>setForm({
+ ...form,project_id:e.target.value
+ })}>
+
+ <option value="">Select Project</option>
+
+ {live.map(p=>
+
+ <option key={p.id} value={p.id}>
+ {p.name}
+ </option>
+
+ )}
+
+ </select>
+
+ </label>
+
+ <label>
+
+ Event Type
+
+ <select
+ value={form.event_type}
+ onChange={e=>setForm({
+ ...form,
+ event_type:e.target.value as CustomKind
+ })}>
+
+ {customTypes.map(type=>
+
+ <option key={type} value={type}>
+ {labels[type]}
+ </option>
+
+ )}
+
+ </select>
+
+ </label>
+
+ <div className="sc-formrow">
+
+ <label>
+
+ Date
+
+ <input
+ required
+ type="date"
+ value={form.event_date}
+ onChange={e=>setForm({
+ ...form,event_date:e.target.value
+ })}
+ />
+
+ </label>
+
+ <label>
+
+ Time (optional)
+
+ <input
+ type="time"
+ value={form.event_time}
+ onChange={e=>setForm({
+ ...form,event_time:e.target.value
+ })}
+ />
+
+ </label>
+
+ </div>
+
+ <label>
+
+ Description / Notes
+
+ <textarea
+ placeholder="Add details, contacts or instructions…"
+ value={form.description}
+ onChange={e=>setForm({
+ ...form,description:e.target.value
+ })}
+ />
+
+ </label>
+
+ <div className="sc-actions">
+
+ <button
+ type="button"
+ className="sc-button"
+ disabled={busy}
+ onClick={()=>{
+ setEditor(false);
+ setEditing(null);
+ setError("");
+ }}>
+ Cancel
+ </button>
+
+ <button
+ type="submit"
+ className="sc-button sc-primary"
+ disabled={busy}>
+ {busy?"Saving…":"Save Event"}
+ </button>
+
+ </div>
+
+ </form>
+
+ </div>
+
+ </div>}
+
+ {selectedEvent&&<div className="sc-modal">
+
+ <div
+ className="sc-dialog"
+ role="dialog"
+ aria-modal="true"
+ aria-label="Event details">
+
+ <span style={{
+ color:colors[selectedEvent.type],
+ fontWeight:700,
+ fontSize:13
+ }}>
+ {labels[selectedEvent.type]}
+ </span>
+
+ <h3 style={{marginTop:10}}>
+ {selectedEvent.title}
+ </h3>
+
+ <p>{selectedEvent.projectName}</p>
+
+ <p>
+ {format(selectedEvent.date)}
+ {" · "}
+ {formatTime(selectedEvent.time)}
+ </p>
+
+ {selectedEvent.description&&
+ <p>{selectedEvent.description}</p>}
+
+ <p className="sc-muted">
+
+ {selectedEvent.custom
+ ?"Custom calendar event"
+ :"Automatically linked to project records"}
+
+ </p>
+
+ {error&&
+ <p className="sc-error" role="alert">{error}</p>}
+
+ <div className="sc-actions">
+
+ <button
+ type="button"
+ className="sc-button"
+ disabled={busy}
+ onClick={()=>{
+ setSelectedEvent(null);
+ setError("");
+ }}>
+ Close
+ </button>
+
+ {onOpenProject&&<button
+ type="button"
+ className="sc-button"
+ disabled={busy}
+ onClick={()=>{
+ onOpenProject(selectedEvent.projectId);
+ setSelectedEvent(null);
+ }}>
+ Open Project
+ </button>}
+
+ {selectedEvent.custom&&<>
+
+ <button
+ type="button"
+ className="sc-button sc-primary"
+ disabled={busy}
+ onClick={()=>editEvent(selectedEvent)}>
+ Edit Event
+ </button>
+
+ <button
+ type="button"
+ className="sc-button sc-danger"
+ disabled={busy}
+ onClick={()=>deleteEvent(selectedEvent)}>
+ {busy?"Deleting…":"Delete Event"}
+ </button>
+
+ </>}
+
+ </div>
+
+ </div>
+
+ </div>}
+
+ </section>;
 
 }
