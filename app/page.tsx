@@ -1,3 +1,4 @@
+
 "use client";
 
 import {useEffect,useState} from "react";
@@ -10,6 +11,7 @@ import Operations from "./Operations";
 import MobileNavigation from "./MobileNavigation";
 import ProjectNotes from "./ProjectNotes";
 import SmartCalendar from "./SmartCalendar";
+import DailySiteLog from "./DailySiteLog";
 
 type Project={
  id:string;
@@ -33,7 +35,7 @@ type Task={
  phase?:string;
 };
 
-type Section="dashboard"|"projects"|"tasks"|"finances"|"design"|"files"|"notes"|"settings"|"archived"|"calendar";
+type Section="dashboard"|"projects"|"tasks"|"finances"|"design"|"files"|"notes"|"settings"|"archived"|"calendar"|"dailylog";
 
 const blank={
  name:"",
@@ -69,6 +71,7 @@ const projectTabs=[
  ["design","Design"],
  ["files","Files"],
  ["notes","Notes"],
+ ["dailylog","Daily Log"],
  ["settings","Settings"]
 ] as const;
 
@@ -99,6 +102,11 @@ function ProjectIcon({section}:{section:Section}){
  {section==="notes"&&<>
  <rect x="5" y="3" width="15" height="18" rx="2"/>
  <path d="M3 7h4M3 12h4M3 17h4M10 8h6M10 12h6M10 16h4"/>
+ </>}
+ {section==="dailylog"&&<>
+ <rect x="5" y="4" width="14" height="17" rx="2"/>
+ <rect x="9" y="2" width="6" height="4" rx="1"/>
+ <path d="M9 10h6M9 14h6M9 18h4"/>
  </>}
  {section==="settings"&&<>
  <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>
@@ -1067,7 +1075,7 @@ export default function Home(){
  box-shadow:none!important;
  }
 
- .v4 .v4-project-tabs button:nth-child(n+5){grid-column:span 4}
+ .v4 .v4-project-tabs button:nth-child(n+5){grid-column:span 3}
 
  .v4 .v4-project-tabs button.selected{background:#e0edff!important;color:#0866ef!important}
 
@@ -1154,6 +1162,7 @@ export default function Home(){
  {nav("finances","Finances","$")}
  {nav("design","Design","◇")}
  {nav("files","Files","▱")}
+ {nav("dailylog","Daily Site Log","📋")}
 
  <button onClick={create}>＋ New Project</button>
 
@@ -1187,6 +1196,7 @@ export default function Home(){
  ["design","Design Studio"],
  ["files","Photos & Files"],
  ["notes","Project Notes"],
+ ["dailylog","Daily Site Log"],
  ["settings","Project Settings"]
  ] as const).map(([s,l])=>
 
@@ -1390,6 +1400,16 @@ export default function Home(){
  section==="tasks"?"tasks":
  section==="finances"?"finances":"all"
  }
+ />
+
+ }
+
+ {section==="dailylog"&&
+
+ <DailySiteLog
+ key={current.id}
+ projectId={current.id}
+ projectName={current.name}
  />
 
  }
@@ -1876,11 +1896,15 @@ export default function Home(){
 
  }
 
- {(["tasks","finances","design","files"].includes(section))&&
+ {(["tasks","finances","design","files","dailylog"].includes(section))&&
 
  <section className="v4-panel">
 
- <h2>{section==="tasks"?"All Tasks":title(section)}</h2>
+ <h2>
+ {section==="tasks"?"All Tasks":
+ section==="dailylog"?"Daily Site Log":
+ title(section)}
+ </h2>
 
  {section==="finances"&&<p>
 
@@ -1898,7 +1922,9 @@ export default function Home(){
  </p>}
 
  <p className="v4-muted">
- Select a project to manage its records.
+ {section==="dailylog"
+ ?"Select a project to create or view daily construction reports."
+ :"Select a project to manage its records."}
  </p>
 
  {live.map(p=><div className="v4-row" key={p.id}>
@@ -1912,6 +1938,10 @@ export default function Home(){
  </button>
 
  </div>)}
+
+ {!live.length&&<p className="v4-muted">
+ No current projects.
+ </p>}
 
  </section>}
 
