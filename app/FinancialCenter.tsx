@@ -5,6 +5,7 @@ import type {FormEvent} from 'react';
 import {supabase} from '../lib/supabase';
 import Contracts from './Contracts';
 import Invoices from './Invoices';
+import Financing from './Financing';
 
 type Expense={
  id:string;
@@ -41,7 +42,7 @@ type Profile={
  notes:string;
 };
 
-type Tab='overview'|'budgets'|'expenses'|'contracts'|'invoices'|'sales'|'simulator'|'settings';
+type Tab='overview'|'budgets'|'expenses'|'contracts'|'invoices'|'financing'|'sales'|'simulator'|'settings';
 
 const money=(v:number)=>Number(v||0).toLocaleString('en-US',{
  style:'currency',
@@ -108,6 +109,7 @@ const tabs:{id:Tab;name:string;icon:string}[]=[
  {id:'expenses',name:'Expenses',icon:'＄'},
  {id:'contracts',name:'Contracts',icon:'▤'},
  {id:'invoices',name:'Invoices & Payments',icon:'＄'},
+ {id:'financing',name:'Financing',icon:'%'},
  {id:'sales',name:'Unit Sales',icon:'⌂'},
  {id:'simulator',name:'Simulator',icon:'↗'},
  {id:'settings',name:'Financial Setup',icon:'⚙'}
@@ -983,6 +985,10 @@ export default function FinancialCenter({
  min-width:0;
  }
 
+ .fc .fc-financing{
+ min-width:0;
+ }
+
  @media(max-width:900px){
  .fc .fc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  }
@@ -1009,7 +1015,7 @@ export default function FinancialCenter({
  <span className="fc-muted">{projectName} · USD</span>
  </div>
 
- {tab!=='contracts'&&tab!=='invoices'&&<button
+ {tab!=='contracts'&&tab!=='invoices'&&tab!=='financing'&&<button
  className="fc-secondary"
  disabled={loading||busy}
  onClick={()=>void refresh()}>
@@ -1040,6 +1046,15 @@ export default function FinancialCenter({
  ):tab==='invoices'?(
  <div className="fc-invoices">
  <Invoices
+ key={`${userId}-${projectId}`}
+ projectId={projectId}
+ userId={userId}
+ projectName={projectName}
+ />
+ </div>
+ ):tab==='financing'?(
+ <div className="fc-financing">
+ <Financing
  key={`${userId}-${projectId}`}
  projectId={projectId}
  userId={userId}
@@ -1131,6 +1146,7 @@ export default function FinancialCenter({
  <button className="fc-secondary" onClick={()=>setTab('budgets')}>+ Budget Item</button>
  <button className="fc-secondary" onClick={()=>setTab('contracts')}>Manage Contracts</button>
  <button className="fc-secondary" onClick={()=>setTab('invoices')}>Invoices & Payments</button>
+ <button className="fc-secondary" onClick={()=>setTab('financing')}>Construction Financing</button>
  <button className="fc-secondary" onClick={()=>setTab('sales')}>+ Add Unit</button>
  <button className="fc-secondary" onClick={()=>setTab('simulator')}>Simulator</button>
  <button className="fc-secondary" onClick={exportCSV}>Export CSV</button>
@@ -1212,7 +1228,7 @@ export default function FinancialCenter({
  )}
 
  <p className="fc-muted" style={{marginTop:12}}>
- Preliminary forecast. Outstanding contracts and invoices are not yet included.
+ Preliminary forecast. Outstanding contracts, invoices and financing records are not automatically included. Financing costs must be accounted for in the operating budget or recorded expenses as appropriate.
  </p>
 
  </section>
@@ -1737,7 +1753,6 @@ export default function FinancialCenter({
  <p className="fc-muted" style={{marginTop:14}}>
  Operating budgets must exclude land, closing costs and the separate contingency reserve.
  Land and closing forecasts use the higher of the configured estimate or recorded expenses.
- Financing and interest must be included in the operating budget until the financing module is available.
  Recorded expenses are not verified payments.
  </p>
 
@@ -1751,6 +1766,32 @@ export default function FinancialCenter({
  Recorded payments are not automatically added to expenses or the development cost forecast.
  Automatic financial reconciliation is not yet enabled.
  </p>
+
+ <p className="fc-muted">
+ Construction Financing tracks loans, draw requests, disbursements,
+ principal repayments, accrued interest and fees.
+ Financing records are not automatically added to the development cost forecast.
+ Include estimated financing costs in the operating budget and record actual financing costs
+ as appropriate, without duplicating expenses.
+ Loan proceeds are not sales revenue.
+ Principal repayments are not operating expenses.
+ </p>
+
+ <div className="fc-line">
+ <span>Financing Module</span>
+ <b style={{color:'#059669'}}>Available</b>
+ </div>
+
+ <div className="fc-line">
+ <span>Automatic Financial Reconciliation</span>
+ <b>Not enabled</b>
+ </div>
+
+ <button className="fc-secondary"
+ style={{marginTop:16}}
+ onClick={()=>setTab('financing')}>
+ Open Construction Financing
+ </button>
 
  </section>
 
