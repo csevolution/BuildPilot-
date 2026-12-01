@@ -12,6 +12,7 @@ import MobileNavigation from "./MobileNavigation";
 import ProjectNotes from "./ProjectNotes";
 import SmartCalendar from "./SmartCalendar";
 import DailySiteLog from "./DailySiteLog";
+import FinancialCenter from "./FinancialCenter";
 
 type Project={
  id:string;
@@ -1389,17 +1390,26 @@ export default function Home(){
 
  </section>}
 
- {(["projects","tasks","finances"].includes(section))&&
+ {(["projects","tasks"].includes(section))&&
 
  <Operations
  key={current.id+section}
  projectId={current.id}
  userId={user.id}
  projectBudget={Number(current.budget||0)}
- mode={
- section==="tasks"?"tasks":
- section==="finances"?"finances":"all"
+ mode={section==="tasks"?"tasks":"all"}
+ />
+
  }
+
+ {section==="finances"&&
+
+ <FinancialCenter
+ key={current.id}
+ projectId={current.id}
+ userId={user.id}
+ projectBudget={Number(current.budget||0)}
+ projectName={current.name}
  />
 
  }
@@ -1903,6 +1913,7 @@ export default function Home(){
  <h2>
  {section==="tasks"?"All Tasks":
  section==="dailylog"?"Daily Site Log":
+ section==="finances"?"Financial Command Center":
  title(section)}
  </h2>
 
@@ -1924,6 +1935,8 @@ export default function Home(){
  <p className="v4-muted">
  {section==="dailylog"
  ?"Select a project to create or view daily construction reports."
+ :section==="finances"
+ ?"Select a project to open its Financial Command Center."
  :"Select a project to manage its records."}
  </p>
 
