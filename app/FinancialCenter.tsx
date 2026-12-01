@@ -1,9 +1,9 @@
-
 'use client';
 
 import {useCallback,useEffect,useState} from 'react';
 import type {FormEvent} from 'react';
 import {supabase} from '../lib/supabase';
+import Contracts from './Contracts';
 
 type Expense={
  id:string;
@@ -40,7 +40,7 @@ type Profile={
  notes:string;
 };
 
-type Tab='overview'|'budgets'|'expenses'|'sales'|'simulator'|'settings';
+type Tab='overview'|'budgets'|'expenses'|'contracts'|'sales'|'simulator'|'settings';
 
 const money=(v:number)=>Number(v||0).toLocaleString('en-US',{
  style:'currency',
@@ -105,6 +105,7 @@ const tabs:{id:Tab;name:string;icon:string}[]=[
  {id:'overview',name:'Overview',icon:'◫'},
  {id:'budgets',name:'Budgets',icon:'▤'},
  {id:'expenses',name:'Expenses',icon:'＄'},
+ {id:'contracts',name:'Contracts',icon:'▤'},
  {id:'sales',name:'Unit Sales',icon:'⌂'},
  {id:'simulator',name:'Simulator',icon:'↗'},
  {id:'settings',name:'Financial Setup',icon:'⚙'}
@@ -634,6 +635,7 @@ export default function FinancialCenter({
  .fc{
  color:#092744;
  margin:18px 0;
+ min-width:0;
  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
  }
 
@@ -971,6 +973,10 @@ export default function FinancialCenter({
  font-weight:700;
  }
 
+ .fc .fc-contracts{
+ min-width:0;
+ }
+
  @media(max-width:900px){
  .fc .fc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  }
@@ -997,12 +1003,12 @@ export default function FinancialCenter({
  <span className="fc-muted">{projectName} · USD</span>
  </div>
 
- <button
+ {tab!=='contracts'&&<button
  className="fc-secondary"
  disabled={loading||busy}
  onClick={()=>void refresh()}>
  ↻ Refresh
- </button>
+ </button>}
  </header>
 
  <nav className="fc-tabs">
@@ -1015,6 +1021,17 @@ export default function FinancialCenter({
  </button>
  )}
  </nav>
+
+ {tab==='contracts'?(
+ <div className="fc-contracts">
+ <Contracts
+ key={`${userId}-${projectId}`}
+ projectId={projectId}
+ userId={userId}
+ projectName={projectName}
+ />
+ </div>
+ ):<>
 
  {error&&<p role="alert" className="fc-error">{error}</p>}
  {notice&&<p role="status" className="fc-notice">{notice}</p>}
@@ -1097,6 +1114,7 @@ export default function FinancialCenter({
  <div className="fc-actions">
  <button onClick={()=>setTab('expenses')}>+ Add Expense</button>
  <button className="fc-secondary" onClick={()=>setTab('budgets')}>+ Budget Item</button>
+ <button className="fc-secondary" onClick={()=>setTab('contracts')}>Manage Contracts</button>
  <button className="fc-secondary" onClick={()=>setTab('sales')}>+ Add Unit</button>
  <button className="fc-secondary" onClick={()=>setTab('simulator')}>Simulator</button>
  <button className="fc-secondary" onClick={exportCSV}>Export CSV</button>
@@ -1707,7 +1725,14 @@ export default function FinancialCenter({
  Recorded expenses are not verified payments.
  </p>
 
+ <p className="fc-muted">
+ Contract commitments and approved change orders are tracked separately.
+ They are not automatically added to expenses or the cost forecast.
+ </p>
+
  </section>
+
+ </>}
 
  </>}
 
