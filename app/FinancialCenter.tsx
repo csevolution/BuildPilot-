@@ -4,6 +4,7 @@ import {useCallback,useEffect,useState} from 'react';
 import type {FormEvent} from 'react';
 import {supabase} from '../lib/supabase';
 import Contracts from './Contracts';
+import Invoices from './Invoices';
 
 type Expense={
  id:string;
@@ -40,7 +41,7 @@ type Profile={
  notes:string;
 };
 
-type Tab='overview'|'budgets'|'expenses'|'contracts'|'sales'|'simulator'|'settings';
+type Tab='overview'|'budgets'|'expenses'|'contracts'|'invoices'|'sales'|'simulator'|'settings';
 
 const money=(v:number)=>Number(v||0).toLocaleString('en-US',{
  style:'currency',
@@ -106,6 +107,7 @@ const tabs:{id:Tab;name:string;icon:string}[]=[
  {id:'budgets',name:'Budgets',icon:'▤'},
  {id:'expenses',name:'Expenses',icon:'＄'},
  {id:'contracts',name:'Contracts',icon:'▤'},
+ {id:'invoices',name:'Invoices & Payments',icon:'＄'},
  {id:'sales',name:'Unit Sales',icon:'⌂'},
  {id:'simulator',name:'Simulator',icon:'↗'},
  {id:'settings',name:'Financial Setup',icon:'⚙'}
@@ -977,6 +979,10 @@ export default function FinancialCenter({
  min-width:0;
  }
 
+ .fc .fc-invoices{
+ min-width:0;
+ }
+
  @media(max-width:900px){
  .fc .fc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  }
@@ -1003,7 +1009,7 @@ export default function FinancialCenter({
  <span className="fc-muted">{projectName} · USD</span>
  </div>
 
- {tab!=='contracts'&&<button
+ {tab!=='contracts'&&tab!=='invoices'&&<button
  className="fc-secondary"
  disabled={loading||busy}
  onClick={()=>void refresh()}>
@@ -1025,6 +1031,15 @@ export default function FinancialCenter({
  {tab==='contracts'?(
  <div className="fc-contracts">
  <Contracts
+ key={`${userId}-${projectId}`}
+ projectId={projectId}
+ userId={userId}
+ projectName={projectName}
+ />
+ </div>
+ ):tab==='invoices'?(
+ <div className="fc-invoices">
+ <Invoices
  key={`${userId}-${projectId}`}
  projectId={projectId}
  userId={userId}
@@ -1115,6 +1130,7 @@ export default function FinancialCenter({
  <button onClick={()=>setTab('expenses')}>+ Add Expense</button>
  <button className="fc-secondary" onClick={()=>setTab('budgets')}>+ Budget Item</button>
  <button className="fc-secondary" onClick={()=>setTab('contracts')}>Manage Contracts</button>
+ <button className="fc-secondary" onClick={()=>setTab('invoices')}>Invoices & Payments</button>
  <button className="fc-secondary" onClick={()=>setTab('sales')}>+ Add Unit</button>
  <button className="fc-secondary" onClick={()=>setTab('simulator')}>Simulator</button>
  <button className="fc-secondary" onClick={exportCSV}>Export CSV</button>
@@ -1728,6 +1744,12 @@ export default function FinancialCenter({
  <p className="fc-muted">
  Contract commitments and approved change orders are tracked separately.
  They are not automatically added to expenses or the cost forecast.
+ </p>
+
+ <p className="fc-muted">
+ Invoices and payments are managed in a dedicated module.
+ Recorded payments are not automatically added to expenses or the development cost forecast.
+ Automatic financial reconciliation is not yet enabled.
  </p>
 
  </section>
