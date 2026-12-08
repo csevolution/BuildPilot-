@@ -1,3 +1,4 @@
+
 'use client';
 
 import {useCallback,useEffect,useState} from 'react';
@@ -6,6 +7,7 @@ import {supabase} from '../lib/supabase';
 import Contracts from './Contracts';
 import Invoices from './Invoices';
 import Financing from './Financing';
+import Investors from './Investors';
 
 type Expense={
  id:string;
@@ -42,7 +44,7 @@ type Profile={
  notes:string;
 };
 
-type Tab='overview'|'budgets'|'expenses'|'contracts'|'invoices'|'financing'|'sales'|'simulator'|'settings';
+type Tab='overview'|'budgets'|'expenses'|'contracts'|'invoices'|'financing'|'investors'|'sales'|'simulator'|'settings';
 
 const money=(v:number)=>Number(v||0).toLocaleString('en-US',{
  style:'currency',
@@ -110,6 +112,7 @@ const tabs:{id:Tab;name:string;icon:string}[]=[
  {id:'contracts',name:'Contracts',icon:'▤'},
  {id:'invoices',name:'Invoices & Payments',icon:'＄'},
  {id:'financing',name:'Financing',icon:'%'},
+ {id:'investors',name:'Investors & Equity',icon:'◎'},
  {id:'sales',name:'Unit Sales',icon:'⌂'},
  {id:'simulator',name:'Simulator',icon:'↗'},
  {id:'settings',name:'Financial Setup',icon:'⚙'}
@@ -977,15 +980,10 @@ export default function FinancialCenter({
  font-weight:700;
  }
 
- .fc .fc-contracts{
- min-width:0;
- }
-
- .fc .fc-invoices{
- min-width:0;
- }
-
- .fc .fc-financing{
+ .fc .fc-contracts,
+ .fc .fc-invoices,
+ .fc .fc-financing,
+ .fc .fc-investors{
  min-width:0;
  }
 
@@ -1015,7 +1013,11 @@ export default function FinancialCenter({
  <span className="fc-muted">{projectName} · USD</span>
  </div>
 
- {tab!=='contracts'&&tab!=='invoices'&&tab!=='financing'&&<button
+ {tab!=='contracts'&&
+ tab!=='invoices'&&
+ tab!=='financing'&&
+ tab!=='investors'&&
+ <button
  className="fc-secondary"
  disabled={loading||busy}
  onClick={()=>void refresh()}>
@@ -1055,6 +1057,15 @@ export default function FinancialCenter({
  ):tab==='financing'?(
  <div className="fc-financing">
  <Financing
+ key={`${userId}-${projectId}`}
+ projectId={projectId}
+ userId={userId}
+ projectName={projectName}
+ />
+ </div>
+ ):tab==='investors'?(
+ <div className="fc-investors">
+ <Investors
  key={`${userId}-${projectId}`}
  projectId={projectId}
  userId={userId}
@@ -1142,14 +1153,43 @@ export default function FinancialCenter({
  <h3>Quick Actions</h3>
 
  <div className="fc-actions">
- <button onClick={()=>setTab('expenses')}>+ Add Expense</button>
- <button className="fc-secondary" onClick={()=>setTab('budgets')}>+ Budget Item</button>
- <button className="fc-secondary" onClick={()=>setTab('contracts')}>Manage Contracts</button>
- <button className="fc-secondary" onClick={()=>setTab('invoices')}>Invoices & Payments</button>
- <button className="fc-secondary" onClick={()=>setTab('financing')}>Construction Financing</button>
- <button className="fc-secondary" onClick={()=>setTab('sales')}>+ Add Unit</button>
- <button className="fc-secondary" onClick={()=>setTab('simulator')}>Simulator</button>
- <button className="fc-secondary" onClick={exportCSV}>Export CSV</button>
+
+ <button onClick={()=>setTab('expenses')}>
+ + Add Expense
+ </button>
+
+ <button className="fc-secondary" onClick={()=>setTab('budgets')}>
+ + Budget Item
+ </button>
+
+ <button className="fc-secondary" onClick={()=>setTab('contracts')}>
+ Manage Contracts
+ </button>
+
+ <button className="fc-secondary" onClick={()=>setTab('invoices')}>
+ Invoices & Payments
+ </button>
+
+ <button className="fc-secondary" onClick={()=>setTab('financing')}>
+ Construction Financing
+ </button>
+
+ <button className="fc-secondary" onClick={()=>setTab('investors')}>
+ Investors & Equity
+ </button>
+
+ <button className="fc-secondary" onClick={()=>setTab('sales')}>
+ + Add Unit
+ </button>
+
+ <button className="fc-secondary" onClick={()=>setTab('simulator')}>
+ Simulator
+ </button>
+
+ <button className="fc-secondary" onClick={exportCSV}>
+ Export CSV
+ </button>
+
  </div>
 
  </section>
@@ -1192,7 +1232,9 @@ export default function FinancialCenter({
 
  <h3>Monthly Expenses</h3>
 
- <span className="fc-muted">Last 6 months · Recorded expenses</span>
+ <span className="fc-muted">
+ Last 6 months · Recorded expenses
+ </span>
 
  <div className="fc-chart">
  {monthly.map((m,i)=>
@@ -1228,7 +1270,12 @@ export default function FinancialCenter({
  )}
 
  <p className="fc-muted" style={{marginTop:12}}>
- Preliminary forecast. Outstanding contracts, invoices and financing records are not automatically included. Financing costs must be accounted for in the operating budget or recorded expenses as appropriate.
+ Preliminary forecast. Outstanding contracts, invoices
+ and financing records are not automatically included.
+ Financing costs must be accounted for in the operating
+ budget or recorded expenses as appropriate.
+ Equity contributions and distributions are tracked
+ separately from project revenue and expenses.
  </p>
 
  </section>
@@ -1237,7 +1284,8 @@ export default function FinancialCenter({
 
  <h3>Cost Breakdown</h3>
 
- {!breakdown.length&&<p className="fc-muted">No financial records yet.</p>}
+ {!breakdown.length&&
+ <p className="fc-muted">No financial records yet.</p>}
 
  {breakdown.map(b=>
  <div key={b.category} style={{marginBottom:15}}>
@@ -1273,9 +1321,11 @@ export default function FinancialCenter({
  </div>
  )}
 
- {!expenses.length&&<p className="fc-muted">No expenses recorded.</p>}
+ {!expenses.length&&
+ <p className="fc-muted">No expenses recorded.</p>}
 
- <button className="fc-secondary" onClick={()=>setTab('expenses')}>
+ <button className="fc-secondary"
+ onClick={()=>setTab('expenses')}>
  View All Expenses
  </button>
 
@@ -1286,14 +1336,24 @@ export default function FinancialCenter({
  {tab==='budgets'&&<>
 
  <div className="fc-grid">
- {kpi('Project Budget',money(projectBudget),'Original operating budget')}
- {kpi('Detailed Budget',money(detailedBudget),'Operating budget items','#007aff')}
- {kpi('Recorded Costs',money(operatingSpent),'Operating expenses','#d97706')}
- {kpi('Remaining',money(baseBudget-operatingSpent),'Current operating budget','#059669')}
+
+ {kpi('Project Budget',money(projectBudget),
+ 'Original operating budget')}
+
+ {kpi('Detailed Budget',money(detailedBudget),
+ 'Operating budget items','#007aff')}
+
+ {kpi('Recorded Costs',money(operatingSpent),
+ 'Operating expenses','#d97706')}
+
+ {kpi('Remaining',money(baseBudget-operatingSpent),
+ 'Current operating budget','#059669')}
+
  </div>
 
  <div className="fc-alert">
- Detailed budget items replace the original operating budget in projections.
+ Detailed budget items replace the original operating
+ budget in projections.
  Enter the complete operating budget, not just additional costs.
  Land and closing costs are managed separately.
  </div>
@@ -1318,11 +1378,16 @@ export default function FinancialCenter({
  v=>setBudget({...budget,planned_amount:v}),'number',true)}
 
  <div className="fc-actions fc-full">
- <button disabled={busy}>{budgetId?'Update Budget':'Save Budget'}</button>
+
+ <button disabled={busy}>
+ {budgetId?'Update Budget':'Save Budget'}
+ </button>
+
  {budgetId&&<button type="button" className="fc-secondary"
  onClick={()=>{setBudgetId(null);setBudget(emptyBudget)}}>
  Cancel
  </button>}
+
  </div>
 
  </form>
@@ -1333,7 +1398,8 @@ export default function FinancialCenter({
 
  <h3>Budget Items</h3>
 
- {!budgets.length&&<p className="fc-muted">No detailed budget items.</p>}
+ {!budgets.length&&
+ <p className="fc-muted">No detailed budget items.</p>}
 
  {budgets.map(b=>
  <div className="fc-record" key={b.id}>
@@ -1346,9 +1412,17 @@ export default function FinancialCenter({
  <b>{money(b.planned_amount)}</b>
 
  <div className="fc-actions">
- <button className="fc-secondary" onClick={()=>editBudget(b)}>Edit</button>
+
+ <button className="fc-secondary"
+ onClick={()=>editBudget(b)}>
+ Edit
+ </button>
+
  <button className="fc-danger" disabled={busy}
- onClick={()=>remove('financial_budgets',b.id,b.category)}>Delete</button>
+ onClick={()=>remove('financial_budgets',b.id,b.category)}>
+ Delete
+ </button>
+
  </div>
 
  </div>
@@ -1361,10 +1435,19 @@ export default function FinancialCenter({
  {tab==='expenses'&&<>
 
  <div className="fc-grid">
- {kpi('Total Expenses',money(spent),'All recorded costs','#007aff')}
- {kpi('Transactions',String(expenses.length),'Expense records')}
- {kpi('Land Expenses',money(landSpent),'Recorded acquisition costs')}
- {kpi('Closing Expenses',money(closingSpent),'Recorded sales costs')}
+
+ {kpi('Total Expenses',money(spent),
+ 'All recorded costs','#007aff')}
+
+ {kpi('Transactions',String(expenses.length),
+ 'Expense records')}
+
+ {kpi('Land Expenses',money(landSpent),
+ 'Recorded acquisition costs')}
+
+ {kpi('Closing Expenses',money(closingSpent),
+ 'Recorded sales costs')}
+
  </div>
 
  <section className="fc-panel">
@@ -1387,7 +1470,9 @@ export default function FinancialCenter({
 
  <div className="fc-actions fc-full">
 
- <button disabled={busy}>{expenseId?'Update Expense':'Save Expense'}</button>
+ <button disabled={busy}>
+ {expenseId?'Update Expense':'Save Expense'}
+ </button>
 
  {expenseId&&<button type="button" className="fc-secondary"
  onClick={()=>{setExpenseId(null);setExpense(emptyExpense())}}>
@@ -1420,7 +1505,9 @@ export default function FinancialCenter({
  </div>
 
  <div className="fc-actions" style={{marginTop:14}}>
- <button className="fc-secondary" onClick={exportCSV}>Export All Expenses</button>
+ <button className="fc-secondary" onClick={exportCSV}>
+ Export All Expenses
+ </button>
  </div>
 
  {expenses.filter(e=>
@@ -1437,15 +1524,24 @@ export default function FinancialCenter({
  <b>{money(e.amount)}</b>
 
  <div className="fc-actions">
- <button className="fc-secondary" onClick={()=>editExpense(e)}>Edit</button>
+
+ <button className="fc-secondary"
+ onClick={()=>editExpense(e)}>
+ Edit
+ </button>
+
  <button className="fc-danger" disabled={busy}
- onClick={()=>remove('project_expenses',e.id,e.description)}>Delete</button>
+ onClick={()=>remove('project_expenses',e.id,e.description)}>
+ Delete
+ </button>
+
  </div>
 
  </div>
  )}
 
- {!expenses.length&&<p className="fc-muted">No expenses recorded.</p>}
+ {!expenses.length&&
+ <p className="fc-muted">No expenses recorded.</p>}
 
  </section>
 
@@ -1455,13 +1551,17 @@ export default function FinancialCenter({
 
  <div className="fc-grid">
 
- {kpi('Total Units',String(units.length),'Registered units')}
+ {kpi('Total Units',String(units.length),
+ 'Registered units')}
 
- {kpi('Expected Revenue',money(revenue),'Actual or estimated sales','#059669')}
+ {kpi('Expected Revenue',money(revenue),
+ 'Actual or estimated sales','#059669')}
 
- {kpi('Units Sold',String(units.filter(u=>u.sale_status==='sold').length),'Completed sales')}
+ {kpi('Units Sold',String(units.filter(u=>u.sale_status==='sold').length),
+ 'Completed sales')}
 
- {kpi('Closing Forecast',money(closingForecast),'Estimated or recorded costs','#d97706')}
+ {kpi('Closing Forecast',money(closingForecast),
+ 'Estimated or recorded costs','#d97706')}
 
  </div>
 
@@ -1487,31 +1587,44 @@ export default function FinancialCenter({
  v=>setUnit({...unit,actual_closing_cost:v}),'number')}
 
  <label className="fc-field">
+
  <span>Sale Status</span>
+
  <select value={unit.sale_status}
  onChange={e=>setUnit({...unit,sale_status:e.target.value})}>
+
  <option value="available">Available</option>
  <option value="listed">Listed</option>
  <option value="under_contract">Under Contract</option>
  <option value="sold">Sold</option>
+
  </select>
+
  </label>
 
  {field('Closing Date',unit.closing_date,
  v=>setUnit({...unit,closing_date:v}),'date')}
 
  <label className="fc-field fc-full">
+
  <span>Notes</span>
+
  <textarea value={unit.notes}
  onChange={e=>setUnit({...unit,notes:e.target.value})}/>
+
  </label>
 
  <div className="fc-actions fc-full">
- <button disabled={busy}>{unitId?'Update Unit':'Save Unit'}</button>
+
+ <button disabled={busy}>
+ {unitId?'Update Unit':'Save Unit'}
+ </button>
+
  {unitId&&<button type="button" className="fc-secondary"
  onClick={()=>{setUnitId(null);setUnit(emptyUnit)}}>
  Cancel
  </button>}
+
  </div>
 
  </form>
@@ -1562,13 +1675,23 @@ export default function FinancialCenter({
  </div>
 
  <p className="fc-muted" style={{marginTop:12}}>
- Equal allocation of shared costs. Unit-specific costs and unallocated closing expenses are not yet reconciled.
+ Equal allocation of shared costs.
+ Unit-specific costs and unallocated closing
+ expenses are not yet reconciled.
  </p>
 
  <div className="fc-actions">
- <button className="fc-secondary" onClick={()=>editUnit(u)}>Edit</button>
+
+ <button className="fc-secondary"
+ onClick={()=>editUnit(u)}>
+ Edit
+ </button>
+
  <button className="fc-danger" disabled={busy}
- onClick={()=>remove('financial_units',u.id,u.unit_name)}>Delete</button>
+ onClick={()=>remove('financial_units',u.id,u.unit_name)}>
+ Delete
+ </button>
+
  </div>
 
  </section>;
@@ -1719,9 +1842,12 @@ export default function FinancialCenter({
  v=>setProfile({...profile,contingency:num(v)}),'number')}
 
  <label className="fc-field fc-full">
+
  <span>Financial Notes</span>
+
  <textarea value={profile.notes}
  onChange={e=>setProfile({...profile,notes:e.target.value})}/>
+
  </label>
 
  <div className="fc-full">
@@ -1751,30 +1877,51 @@ export default function FinancialCenter({
  </div>
 
  <p className="fc-muted" style={{marginTop:14}}>
- Operating budgets must exclude land, closing costs and the separate contingency reserve.
- Land and closing forecasts use the higher of the configured estimate or recorded expenses.
+ Operating budgets must exclude land, closing costs
+ and the separate contingency reserve.
+ Land and closing forecasts use the higher of the
+ configured estimate or recorded expenses.
  Recorded expenses are not verified payments.
  </p>
 
  <p className="fc-muted">
- Contract commitments and approved change orders are tracked separately.
- They are not automatically added to expenses or the cost forecast.
+ Contract commitments and approved change orders
+ are tracked separately.
+ They are not automatically added to expenses
+ or the cost forecast.
  </p>
 
  <p className="fc-muted">
  Invoices and payments are managed in a dedicated module.
- Recorded payments are not automatically added to expenses or the development cost forecast.
+ Recorded payments are not automatically added to expenses
+ or the development cost forecast.
  Automatic financial reconciliation is not yet enabled.
  </p>
 
  <p className="fc-muted">
- Construction Financing tracks loans, draw requests, disbursements,
- principal repayments, accrued interest and fees.
- Financing records are not automatically added to the development cost forecast.
- Include estimated financing costs in the operating budget and record actual financing costs
- as appropriate, without duplicating expenses.
+ Construction Financing tracks loans, draw requests,
+ disbursements, principal repayments, accrued interest
+ and fees.
+ Financing records are not automatically added to the
+ development cost forecast.
+ Include estimated financing costs in the operating
+ budget and record actual financing costs as appropriate,
+ without duplicating expenses.
  Loan proceeds are not sales revenue.
  Principal repayments are not operating expenses.
+ </p>
+
+ <p className="fc-muted">
+ Investors & Equity tracks investor commitments,
+ ownership percentages, capital contributions,
+ capital returns and profit distributions.
+ Equity contributions are not sales revenue.
+ Capital returns and profit distributions are not
+ operating expenses.
+ Investor distributions and preferred returns
+ are recorded manually.
+ Automatic distribution waterfalls and financial
+ reconciliation are not enabled.
  </p>
 
  <div className="fc-line">
@@ -1783,15 +1930,28 @@ export default function FinancialCenter({
  </div>
 
  <div className="fc-line">
+ <span>Investors & Equity Module</span>
+ <b style={{color:'#059669'}}>Available</b>
+ </div>
+
+ <div className="fc-line">
  <span>Automatic Financial Reconciliation</span>
  <b>Not enabled</b>
  </div>
 
+ <div className="fc-actions" style={{marginTop:16}}>
+
  <button className="fc-secondary"
- style={{marginTop:16}}
  onClick={()=>setTab('financing')}>
  Open Construction Financing
  </button>
+
+ <button className="fc-secondary"
+ onClick={()=>setTab('investors')}>
+ Open Investors & Equity
+ </button>
+
+ </div>
 
  </section>
 
