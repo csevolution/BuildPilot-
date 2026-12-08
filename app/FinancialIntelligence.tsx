@@ -1,3 +1,4 @@
+
 'use client';
 
 import {useEffect,useState,useCallback} from 'react';
@@ -5,8 +6,18 @@ import {supabase} from '../lib/supabase';
 
 type Amount=number|string|null;
 
-type Expense={id:string;category:string;amount:Amount;expense_date:string};
-type Budget={category:string;planned_amount:Amount};
+type Expense={
+ id:string;
+ category:string;
+ amount:Amount;
+ expense_date:string;
+};
+
+type Budget={
+ category:string;
+ planned_amount:Amount;
+};
+
 type Unit={
  id:string;
  unit_name:string;
@@ -17,9 +28,25 @@ type Unit={
  sale_status:string;
  closing_date:string|null;
 };
-type Profile={land_cost:Amount;estimated_revenue:Amount;contingency:Amount};
-type Contract={id:string;original_amount:Amount;status:string};
-type Change={contract_id:string;amount:Amount;status:string};
+
+type Profile={
+ land_cost:Amount;
+ estimated_revenue:Amount;
+ contingency:Amount;
+};
+
+type Contract={
+ id:string;
+ original_amount:Amount;
+ status:string;
+};
+
+type Change={
+ contract_id:string;
+ amount:Amount;
+ status:string;
+};
+
 type Invoice={
  id:string;
  contract_id:string;
@@ -29,7 +56,13 @@ type Invoice={
  status:string;
  due_date:string|null;
 };
-type Payment={invoice_id:string;amount:Amount;payment_date:string};
+
+type Payment={
+ invoice_id:string;
+ amount:Amount;
+ payment_date:string;
+};
+
 type Loan={
  id:string;
  approved_amount:Amount;
@@ -37,13 +70,20 @@ type Loan={
  status:string;
  maturity_date:string|null;
 };
+
 type LoanTransaction={
  loan_id:string;
  transaction_type:string;
  amount:Amount;
  transaction_date:string;
 };
-type Investor={id:string;committed_capital:Amount;status:string};
+
+type Investor={
+ id:string;
+ committed_capital:Amount;
+ status:string;
+};
+
 type EquityTransaction={
  investor_id:string;
  transaction_type:string;
@@ -141,7 +181,9 @@ export default function FinancialIntelligence({
  .order('id')
  .range(offset,offset+499);
 
- if(result.error)throw result.error;
+ if(result.error){
+ throw new Error(`${table}: ${result.error.message}`);
+ }
 
  const batch=(result.data||[]) as T[];
 
@@ -157,6 +199,27 @@ export default function FinancialIntelligence({
 
  }
 
+ async function readProfile():Promise<Profile[]>{
+
+ const result=await supabase
+ .from('financial_profiles')
+ .select('land_cost,estimated_revenue,contingency')
+ .eq('project_id',projectId)
+ .eq('user_id',userId)
+ .maybeSingle();
+
+ if(result.error){
+ throw new Error(
+ `financial_profiles: ${result.error.message}`
+ );
+ }
+
+ return result.data
+ ?[result.data as Profile]
+ :[];
+
+ }
+
  const [
  expenses,budgets,units,profiles,
  contracts,changes,invoices,payments,
@@ -165,7 +228,7 @@ export default function FinancialIntelligence({
  readAll<Expense>('project_expenses'),
  readAll<Budget>('financial_budgets'),
  readAll<Unit>('financial_units'),
- readAll<Profile>('financial_profiles'),
+ readProfile(),
  readAll<Contract>('financial_contracts'),
  readAll<Change>('financial_change_orders'),
  readAll<Invoice>('financial_invoices'),
@@ -205,14 +268,17 @@ export default function FinancialIntelligence({
  },[refresh]);
 
  const style=`
+
  .fi{
  color:#092744;
  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
  min-width:0;
  margin:16px 0;
  }
+
  .fi *{box-sizing:border-box}
  .fi h2,.fi h3,.fi p{margin-top:0}
+
  .fi .fi-header{
  display:flex;
  align-items:center;
@@ -221,22 +287,26 @@ export default function FinancialIntelligence({
  gap:14px;
  margin-bottom:20px;
  }
+
  .fi .fi-header h2{
  font-size:clamp(25px,4vw,35px);
  letter-spacing:-1.3px;
  margin:6px 0;
  }
+
  .fi .fi-eyebrow{
  color:#007aff;
  font-size:10px;
  font-weight:800;
  letter-spacing:2px;
  }
+
  .fi .fi-muted{
  color:#718096;
  font-size:12px;
  line-height:1.6;
  }
+
  .fi .fi-hero{
  background:linear-gradient(125deg,#092744,#164c75);
  border-radius:25px;
@@ -245,13 +315,16 @@ export default function FinancialIntelligence({
  margin-bottom:18px;
  box-shadow:0 12px 30px #09274418;
  }
+
  .fi .fi-hero small{color:#bfd7eb}
+
  .fi .fi-hero h2{
  font-size:clamp(32px,6vw,54px);
  letter-spacing:-2px;
  margin:12px 0;
  overflow-wrap:anywhere;
  }
+
  .fi .fi-hero-grid{
  display:grid;
  grid-template-columns:repeat(3,minmax(0,1fr));
@@ -260,23 +333,27 @@ export default function FinancialIntelligence({
  padding-top:20px;
  border-top:1px solid #ffffff30;
  }
+
  .fi .fi-hero-grid strong{
  display:block;
  font-size:clamp(18px,3vw,26px);
  margin-top:7px;
  overflow-wrap:anywhere;
  }
+
  .fi .fi-grid{
  display:grid;
  grid-template-columns:repeat(4,minmax(0,1fr));
  gap:13px;
  margin-bottom:18px;
  }
+
  .fi .fi-two{
  display:grid;
  grid-template-columns:repeat(2,minmax(0,1fr));
  gap:15px;
  }
+
  .fi .fi-panel,.fi .fi-kpi{
  background:#fff;
  border:1px solid #e2e8f0;
@@ -285,17 +362,21 @@ export default function FinancialIntelligence({
  min-width:0;
  box-shadow:0 4px 18px #09274406;
  }
+
  .fi .fi-panel{margin-bottom:16px}
+
  .fi .fi-panel h3{
  font-size:17px;
  letter-spacing:-.4px;
  margin-bottom:15px;
  }
+
  .fi .fi-kpi small{
  display:block;
  color:#718096;
  font-size:12px;
  }
+
  .fi .fi-kpi strong{
  display:block;
  font-size:clamp(20px,3vw,29px);
@@ -303,10 +384,12 @@ export default function FinancialIntelligence({
  margin:10px 0;
  overflow-wrap:anywhere;
  }
+
  .fi .fi-kpi span{
  font-size:11px;
  color:#718096;
  }
+
  .fi .fi-line{
  display:flex;
  align-items:center;
@@ -316,12 +399,16 @@ export default function FinancialIntelligence({
  border-bottom:1px solid #edf2f7;
  font-size:13px;
  }
+
  .fi .fi-line span{color:#64748b}
+
  .fi .fi-line b{
  text-align:right;
  overflow-wrap:anywhere;
  }
+
  .fi .fi-line:last-child{border-bottom:0}
+
  .fi .fi-bar{
  height:9px;
  border-radius:20px;
@@ -329,11 +416,13 @@ export default function FinancialIntelligence({
  overflow:hidden;
  margin:9px 0 15px;
  }
+
  .fi .fi-bar div{
  height:100%;
  border-radius:20px;
  transition:width .3s;
  }
+
  .fi .fi-alert{
  padding:13px;
  background:#fff7e7;
@@ -343,6 +432,7 @@ export default function FinancialIntelligence({
  margin-bottom:9px;
  line-height:1.5;
  }
+
  .fi .fi-good{
  background:#eaf8ef;
  color:#168044;
@@ -350,6 +440,7 @@ export default function FinancialIntelligence({
  border-radius:12px;
  font-size:13px;
  }
+
  .fi .fi-chart{
  display:flex;
  align-items:flex-end;
@@ -357,6 +448,7 @@ export default function FinancialIntelligence({
  height:190px;
  margin-top:20px;
  }
+
  .fi .fi-chart-col{
  flex:1;
  min-width:0;
@@ -366,17 +458,20 @@ export default function FinancialIntelligence({
  justify-content:flex-end;
  gap:7px;
  }
+
  .fi .fi-chart-bar{
  width:65%;
  max-width:42px;
  border-radius:7px 7px 0 0;
  background:linear-gradient(#74b9ff,#007aff);
  }
+
  .fi .fi-chart-col small{
  font-size:10px;
  color:#718096;
  text-align:center;
  }
+
  .fi .fi-donut{
  width:160px;
  height:160px;
@@ -386,6 +481,7 @@ export default function FinancialIntelligence({
  align-items:center;
  justify-content:center;
  }
+
  .fi .fi-donut-center{
  width:112px;
  height:112px;
@@ -397,7 +493,9 @@ export default function FinancialIntelligence({
  justify-content:center;
  text-align:center;
  }
+
  .fi .fi-donut-center b{font-size:16px}
+
  .fi .fi-dot{
  display:inline-block;
  width:10px;
@@ -405,23 +503,28 @@ export default function FinancialIntelligence({
  border-radius:50%;
  margin-right:8px;
  }
+
  .fi .fi-table-wrap{overflow-x:auto}
+
  .fi table{
  width:100%;
  border-collapse:collapse;
  min-width:620px;
  font-size:13px;
  }
+
  .fi th,.fi td{
  padding:14px 10px;
  text-align:left;
  border-bottom:1px solid #edf2f7;
  }
+
  .fi th{
  font-size:11px;
  color:#718096;
  background:#f8fafc;
  }
+
  .fi .fi-tag{
  background:#eaf3ff;
  color:#007aff;
@@ -430,11 +533,13 @@ export default function FinancialIntelligence({
  font-size:11px;
  text-transform:capitalize;
  }
+
  .fi input[type=range]{
  width:100%;
  accent-color:#007aff;
  margin:15px 0;
  }
+
  .fi input[type=number]{
  width:100%;
  padding:12px;
@@ -445,6 +550,7 @@ export default function FinancialIntelligence({
  font-size:16px;
  margin:8px 0 15px;
  }
+
  .fi button{
  border:0;
  border-radius:11px;
@@ -455,24 +561,29 @@ export default function FinancialIntelligence({
  font-weight:700;
  cursor:pointer;
  }
+
  .fi button:disabled{opacity:.5}
+
  .fi .fi-result{
  padding:20px;
  border-radius:16px;
  background:#f0f7ff;
  margin-top:15px;
  }
+
  .fi .fi-result strong{
  display:block;
  font-size:30px;
  margin:10px 0;
  overflow-wrap:anywhere;
  }
+
  @media(max-width:1000px){
  .fi .fi-grid{
  grid-template-columns:repeat(2,minmax(0,1fr))
  }
  }
+
  @media(max-width:650px){
  .fi .fi-two{grid-template-columns:1fr}
  .fi .fi-hero{padding:20px}
@@ -482,6 +593,7 @@ export default function FinancialIntelligence({
  .fi .fi-panel,.fi .fi-kpi{padding:15px}
  .fi .fi-grid{gap:9px}
  }
+
  `;
 
  if(loading)return <div className="fi">
@@ -495,8 +607,12 @@ export default function FinancialIntelligence({
  <style>{style}</style>
  <section className="fi-panel">
  <h3>Financial Intelligence unavailable</h3>
- <p role="alert">{error||'No financial data loaded.'}</p>
- <button onClick={()=>void refresh()}>Try Again</button>
+ <p role="alert">
+ {error||'No financial data loaded.'}
+ </p>
+ <button onClick={()=>void refresh()}>
+ Try Again
+ </button>
  </section>
  </div>;
 
@@ -530,7 +646,9 @@ export default function FinancialIntelligence({
  ?sum(operatingBudgets,b=>b.planned_amount)
  :num(projectBudget);
 
- const operatingForecast=Math.max(baseBudget,operatingSpent);
+ const operatingForecast=Math.max(
+ baseBudget,operatingSpent
+ );
 
  const landForecast=Math.max(
  num(profile?.land_cost),landSpent
@@ -540,16 +658,23 @@ export default function FinancialIntelligence({
  u.actual_closing_cost??u.estimated_closing_cost
  );
 
- const closingForecast=Math.max(closingSpent,unitClosing);
+ const closingForecast=Math.max(
+ closingSpent,unitClosing
+ );
 
  const contingency=num(profile?.contingency);
 
  const revenue=units.length
- ?sum(units,u=>u.actual_sale_price??u.estimated_sale_price)
+ ?sum(units,u=>
+ u.actual_sale_price??u.estimated_sale_price
+ )
  :num(profile?.estimated_revenue);
 
  const costForecast=
- operatingForecast+landForecast+closingForecast+contingency;
+ operatingForecast+
+ landForecast+
+ closingForecast+
+ contingency;
 
  const profit=revenue-costForecast;
 
@@ -582,10 +707,13 @@ export default function FinancialIntelligence({
  const committedValue=
  sum(committed,c=>c.original_amount)+approvedChanges;
 
- const approvedInvoices=invoices.filter(i=>i.status==='approved');
+ const approvedInvoices=invoices.filter(
+ i=>i.status==='approved'
+ );
 
  const paidFor=(id:string)=>sum(
- payments.filter(p=>p.invoice_id===id),p=>p.amount
+ payments.filter(p=>p.invoice_id===id),
+ p=>p.amount
  );
 
  const heldFor=(i:Invoice)=>
@@ -673,9 +801,13 @@ export default function FinancialIntelligence({
  )
  );
 
- const sold=units.filter(u=>u.sale_status==='sold');
+ const sold=units.filter(
+ u=>u.sale_status==='sold'
+ );
 
- const soldRevenue=sum(sold,u=>u.actual_sale_price);
+ const soldRevenue=sum(
+ sold,u=>u.actual_sale_price
+ );
 
  const unsoldRevenue=sum(
  units.filter(u=>u.sale_status!=='sold'),
@@ -687,7 +819,9 @@ export default function FinancialIntelligence({
  :revenue*(1+saleChange/100);
 
  const simulatedCost=
- costForecast+operatingForecast*costChange/100+extraInterest;
+ costForecast+
+ operatingForecast*costChange/100+
+ extraInterest;
 
  const simulatedProfit=simulatedRevenue-simulatedCost;
 
@@ -737,7 +871,9 @@ export default function FinancialIntelligence({
 
  });
 
- const maxMonth=Math.max(1,...monthly.map(m=>m.amount));
+ const maxMonth=Math.max(
+ 1,...monthly.map(m=>m.amount)
+ );
 
  const upcoming=Array.from({length:6},(_,i)=>{
 
@@ -760,7 +896,8 @@ export default function FinancialIntelligence({
  ),
  obligations:sum(
  approvedInvoices.filter(x=>
- x.due_date?.startsWith(key)&&x.due_date>=today()
+ x.due_date?.startsWith(key)&&
+ x.due_date>=today()
  ),
  dueFor
  )
@@ -804,7 +941,10 @@ export default function FinancialIntelligence({
  alerts.push('Some approved invoices are linked to non-committed contracts.');
 
  if(committed.some(c=>
- sum(approvedInvoices.filter(i=>i.contract_id===c.id),i=>i.amount)>
+ sum(
+ approvedInvoices.filter(i=>i.contract_id===c.id),
+ i=>i.amount
+ )>
  num(c.original_amount)+sum(changes.filter(x=>
  x.contract_id===c.id&&x.status==='approved'
  ),x=>x.amount)+0.009
@@ -812,7 +952,10 @@ export default function FinancialIntelligence({
  alerts.push('Approved invoices exceed revised contract value.');
 
  const maturityLimit=new Date();
- maturityLimit.setDate(maturityLimit.getDate()+30);
+
+ maturityLimit.setDate(
+ maturityLimit.getDate()+30
+ );
 
  const maturityKey=
  `${maturityLimit.getFullYear()}-${String(maturityLimit.getMonth()+1).padStart(2,'0')}-${String(maturityLimit.getDate()).padStart(2,'0')}`;
@@ -831,17 +974,30 @@ export default function FinancialIntelligence({
  num(remainingInput)>=0;
 
  const fundingGap=Math.max(
- 0,num(remainingInput)-num(cashInput)-undrawn-remainingEquity
+ 0,
+ num(remainingInput)-
+ num(cashInput)-
+ undrawn-
+ remainingEquity
  );
 
- const kpi=(name:string,value:string,sub:string,color='#092744')=>
+ const kpi=(
+ name:string,
+ value:string,
+ sub:string,
+ color='#092744'
+ )=>
  <div className="fi-kpi">
  <small>{name}</small>
  <strong style={{color}}>{value}</strong>
  <span>{sub}</span>
  </div>;
 
- const line=(name:string,value:string,color='#092744')=>
+ const line=(
+ name:string,
+ value:string,
+ color='#092744'
+ )=>
  <div className="fi-line">
  <span>{name}</span>
  <b style={{color}}>{value}</b>
@@ -865,7 +1021,9 @@ export default function FinancialIntelligence({
  <span className="fi-eyebrow">
  BUILDPILOT INTELLIGENCE
  </span>
+
  <h2>Financial Intelligence</h2>
+
  <span className="fi-muted">
  {projectName} · USD · Updated {updated}
  </span>
@@ -951,19 +1109,24 @@ export default function FinancialIntelligence({
  <h3>Project Cost Breakdown</h3>
 
  <div className="fi-donut" style={{background:donut}}>
+
  <div className="fi-donut-center">
  <small className="fi-muted">Total Cost</small>
  <b>{usd(costForecast)}</b>
  </div>
+
  </div>
 
  {costParts.map((x,i)=>
  <div key={x.name} className="fi-line">
+
  <span>
  <i className="fi-dot" style={{background:colors[i]}}/>
  {x.name}
  </span>
+
  <b>{usd(x.value)}</b>
+
  </div>
  )}
 
@@ -985,7 +1148,8 @@ export default function FinancialIntelligence({
  {line('Total Recorded Capital Inflows',usd(funded+contributed))}
 
  {bar(
- funded+contributed>0?funded/(funded+contributed)*100:0
+ funded+contributed>0
+ ?funded/(funded+contributed)*100:0
  )}
 
  {line('Outstanding Loan Principal',usd(debt))}
@@ -1014,7 +1178,9 @@ export default function FinancialIntelligence({
  <h3>Budget Performance</h3>
 
  <div style={{fontSize:32,fontWeight:800}}>
- {baseBudget>0?percent(operatingSpent/baseBudget*100):'—'}
+ {baseBudget>0
+ ?percent(operatingSpent/baseBudget*100)
+ :'—'}
  </div>
 
  {bar(
@@ -1041,11 +1207,15 @@ export default function FinancialIntelligence({
 
  {monthly.map((m,i)=>
  <div className="fi-chart-col" key={i}>
+
  <small>{usd(m.amount)}</small>
+
  <div className="fi-chart-bar" style={{
  height:`${Math.max(2,m.amount/maxMonth*125)}px`
  }}/>
+
  <small>{m.label}</small>
+
  </div>
  )}
 
@@ -1118,14 +1288,21 @@ export default function FinancialIntelligence({
 
  {upcoming.map((m,i)=>
  <tr key={i}>
+
  <td>{m.label}</td>
- <td style={{color:'#059669'}}>{usd(m.receipts)}</td>
+
+ <td style={{color:'#059669'}}>
+ {usd(m.receipts)}
+ </td>
+
  <td>{usd(m.obligations)}</td>
+
  <td style={{
  color:m.receipts-m.obligations>=0?'#059669':'#dc2626'
  }}>
  {usd(m.receipts-m.obligations)}
  </td>
+
  </tr>
  )}
 
@@ -1172,7 +1349,9 @@ export default function FinancialIntelligence({
 
  {units.map(u=>{
 
- const price=num(u.actual_sale_price??u.estimated_sale_price);
+ const price=num(
+ u.actual_sale_price??u.estimated_sale_price
+ );
 
  const allocated=
  (costForecast-unitClosing)/units.length+
@@ -1191,13 +1370,18 @@ export default function FinancialIntelligence({
  </td>
 
  <td>{usd(price)}</td>
+
  <td>{usd(allocated)}</td>
 
- <td style={{color:result>=0?'#059669':'#dc2626'}}>
+ <td style={{
+ color:result>=0?'#059669':'#dc2626'
+ }}>
  <b>{usd(result)}</b>
  </td>
 
- <td>{price>0?percent(result/price*100):'—'}</td>
+ <td>
+ {price>0?percent(result/price*100):'—'}
+ </td>
 
  </tr>;
 
@@ -1227,7 +1411,10 @@ export default function FinancialIntelligence({
  Completed sales remain fixed.
  </p>
 
- {line('Unsold Sale Price Variation',`${saleChange>0?'+':''}${saleChange}%`)}
+ {line(
+ 'Unsold Sale Price Variation',
+ `${saleChange>0?'+':''}${saleChange}%`
+ )}
 
  <input type="range" min="-30" max="30" step="1"
  aria-label="Sale price variation"
@@ -1265,7 +1452,7 @@ export default function FinancialIntelligence({
  </div>
 
  <button style={{marginTop:15}}
- onClick={()=>{
+ onClick(()=>{
  setSaleChange(0);
  setCostChange(0);
  setExtraInterest(0);
@@ -1315,7 +1502,9 @@ export default function FinancialIntelligence({
  <small>ESTIMATED FUNDING GAP</small>
 
  <strong style={{
- color:!cashReady?'#64748b':fundingGap>0?'#dc2626':'#059669'
+ color:!cashReady
+ ?'#64748b'
+ :fundingGap>0?'#dc2626':'#059669'
  }}>
  {cashReady?usd(fundingGap):'Not configured'}
  </strong>
@@ -1354,4 +1543,3 @@ export default function FinancialIntelligence({
  </div>;
 
 }
-
