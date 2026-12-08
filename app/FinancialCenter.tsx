@@ -8,6 +8,7 @@ import Contracts from './Contracts';
 import Invoices from './Invoices';
 import Financing from './Financing';
 import Investors from './Investors';
+import FinancialIntelligence from './FinancialIntelligence';
 
 type Expense={
  id:string;
@@ -150,17 +151,28 @@ const emptyUnit={
  notes:''
 };
 
-export default function FinancialCenter({
- projectId,
- userId,
- projectBudget,
- projectName='Project'
-}:{
+type Props={
  projectId:string;
  userId:string;
  projectBudget:number;
  projectName?:string;
-}){
+};
+
+export default function FinancialCenter(props:Props){
+
+ return <FinancialWorkspace
+ key={`${props.userId}-${props.projectId}`}
+ {...props}
+ />;
+
+}
+
+function FinancialWorkspace({
+ projectId,
+ userId,
+ projectBudget,
+ projectName='Project'
+}:Props){
 
  const [tab,setTab]=useState<Tab>('overview');
  const [expenses,setExpenses]=useState<Expense[]>([]);
@@ -168,9 +180,11 @@ export default function FinancialCenter({
  const [units,setUnits]=useState<Unit[]>([]);
  const [profile,setProfile]=useState<Profile>(emptyProfile);
  const [loading,setLoading]=useState(true);
+ const [ready,setReady]=useState(false);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  const [notice,setNotice]=useState('');
+ const [overviewVersion,setOverviewVersion]=useState(0);
 
  const [expense,setExpense]=useState(emptyExpense);
  const [budget,setBudget]=useState(emptyBudget);
@@ -189,8 +203,40 @@ export default function FinancialCenter({
  const refresh=useCallback(async()=>{
 
  setLoading(true);
+ setReady(false);
 
  try{
+
+ async function readAll<T>(table:string):Promise<T[]>{
+
+ const rows:T[]=[];
+ let start=0;
+
+ while(true){
+
+ const result=await supabase
+ .from(table)
+ .select('*')
+ .eq('project_id',projectId)
+ .eq('user_id',userId)
+ .order('id')
+ .range(start,start+499);
+
+ if(result.error)throw result.error;
+
+ const batch=(result.data||[]) as T[];
+
+ rows.push(...batch);
+
+ if(batch.length<500)break;
+
+ start+=500;
+
+ }
+
+ return rows;
+
+ }
 
  const [p,b,u,e]=await Promise.all([
  supabase.from('financial_profiles')
@@ -199,48 +245,12 @@ export default function FinancialCenter({
  .eq('user_id',userId)
  .maybeSingle(),
 
- supabase.from('financial_budgets')
- .select('*')
- .eq('project_id',projectId)
- .eq('user_id',userId)
- .order('created_at'),
-
- supabase.from('financial_units')
- .select('*')
- .eq('project_id',projectId)
- .eq('user_id',userId)
- .order('unit_name'),
-
- (async()=>{
- const rows:Expense[]=[];
- let start=0;
-
- while(true){
- const result=await supabase
- .from('project_expenses')
- .select('*')
- .eq('project_id',projectId)
- .eq('user_id',userId)
- .order('expense_date',{ascending:false})
- .order('id')
- .range(start,start+499);
-
- if(result.error)throw result.error;
-
- const batch=result.data||[];
- rows.push(...batch);
-
- if(batch.length<500)break;
- start+=500;
- }
-
- return rows;
- })()
+ readAll<Budget>('financial_budgets'),
+ readAll<Unit>('financial_units'),
+ readAll<Expense>('project_expenses')
  ]);
 
  if(p.error)throw p.error;
- if(b.error)throw b.error;
- if(u.error)throw u.error;
 
  setProfile(p.data?{
  land_cost:num(p.data.land_cost),
@@ -249,19 +259,29 @@ export default function FinancialCenter({
  notes:p.data.notes||''
  }:emptyProfile);
 
- setBudgets(b.data||[]);
- setUnits(u.data||[]);
- setExpenses(e);
+ setBudgets(b);
+ setUnits([...u].sort(
+ (a,b)=>a.unit_name.localeCompare(b.unit_name)
+ ));
+
+ setExpenses([...e].sort(
+ (a,b)=>b.expense_date.localeCompare(a.expense_date)
+ ));
+
  setError('');
+ setReady(true);
 
  }catch(e){
+
  setError(
- e instanceof Error?e.message:
  (e as {message?:string})?.message||
  'Could not load financial records.'
  );
+
  }finally{
+
  setLoading(false);
+
  }
 
  },[projectId,userId]);
@@ -300,11 +320,12 @@ export default function FinancialCenter({
  num(profile.land_cost),landSpent
  );
 
- const closingForecast=Math.max(
- closingSpent,
- units.reduce((n,u)=>n+num(
+ const unitClosing=units.reduce((n,u)=>n+num(
  u.actual_closing_cost??u.estimated_closing_cost
- ),0)
+ ),0);
+
+ const closingForecast=Math.max(
+ closingSpent,unitClosing
  );
 
  const revenue=units.length
@@ -330,7 +351,21 @@ export default function FinancialCenter({
  const utilization=baseBudget>0
  ?operatingSpent/baseBudget*100:0;
 
- const simulatedRevenue=revenue*(1+saleChange/100);
+ const soldRevenue=units.filter(
+ u=>u.sale_status==='sold'
+ ).reduce((n,u)=>n+num(
+ u.actual_sale_price??u.estimated_sale_price
+ ),0);
+
+ const unsoldRevenue=units.filter(
+ u=>u.sale_status!=='sold'
+ ).reduce((n,u)=>n+num(
+ u.actual_sale_price??u.estimated_sale_price
+ ),0);
+
+ const simulatedRevenue=units.length
+ ?soldRevenue+unsoldRevenue*(1+saleChange/100)
+ :revenue*(1+saleChange/100);
 
  const simulatedCost=costForecast+
  Math.max(baseBudget,operatingSpent)*costChange/100+
@@ -344,65 +379,47 @@ export default function FinancialCenter({
  ...budgets.map(b=>b.category)
  ]));
 
- const breakdown=categoryNames.map(category=>({
- category,
- actual:expenses.filter(e=>e.category===category)
- .reduce((n,e)=>n+num(e.amount),0),
- planned:budgets.filter(b=>b.category===category)
- .reduce((n,b)=>n+num(b.planned_amount),0)
- })).filter(x=>x.actual>0||x.planned>0)
- .sort((a,b)=>b.actual-a.actual);
-
- const monthly=Array.from({length:6},(_,i)=>{
- const d=new Date();
- d.setDate(1);
- d.setMonth(d.getMonth()-5+i);
-
- const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-
- return {
- label:d.toLocaleDateString('en-US',{month:'short'}),
- amount:expenses.filter(
- e=>e.expense_date?.startsWith(key)
- ).reduce((n,e)=>n+num(e.amount),0)
- };
- });
-
- const maxMonth=Math.max(1,...monthly.map(m=>m.amount));
-
  async function perform(
  action:()=>PromiseLike<{error:unknown}>,
  message:string,
  reset?:()=>void
  ){
 
- if(busy)return;
+ if(busy||!ready)return;
 
  setBusy(true);
  setError('');
  setNotice('');
 
  try{
+
  const result=await action();
 
  if(result.error)throw result.error;
 
  reset?.();
+
  await refresh();
+
  setNotice(message);
 
  }catch(e){
+
  setError(
  (e as {message?:string})?.message||
  'Could not save financial record.'
  );
+
  }finally{
+
  setBusy(false);
+
  }
 
  }
 
  async function saveProfile(ev:FormEvent){
+
  ev.preventDefault();
 
  await perform(
@@ -414,12 +431,17 @@ export default function FinancialCenter({
  },{onConflict:'project_id'}),
  'Financial settings saved.'
  );
+
  }
 
  async function saveExpense(ev:FormEvent){
+
  ev.preventDefault();
 
- if(!expense.description.trim()||num(expense.amount)<=0)return;
+ if(!expense.description.trim()||num(expense.amount)<=0){
+ setError('Enter a description and a positive expense amount.');
+ return;
+ }
 
  const payload={
  project_id:projectId,
@@ -444,9 +466,11 @@ export default function FinancialCenter({
  setExpenseId(null);
  }
  );
+
  }
 
  async function saveBudget(ev:FormEvent){
+
  ev.preventDefault();
 
  const payload={
@@ -473,9 +497,11 @@ export default function FinancialCenter({
  setBudgetId(null);
  }
  );
+
  }
 
  async function saveUnit(ev:FormEvent){
+
  ev.preventDefault();
 
  if(!unit.unit_name.trim())return;
@@ -514,6 +540,7 @@ export default function FinancialCenter({
  setUnitId(null);
  }
  );
+
  }
 
  async function remove(
@@ -530,34 +557,61 @@ export default function FinancialCenter({
  .eq('id',id)
  .eq('project_id',projectId)
  .eq('user_id',userId),
- 'Record deleted.'
+ 'Record deleted.',
+ ()=>{
+
+ if(table==='project_expenses'&&expenseId===id){
+ setExpenseId(null);
+ setExpense(emptyExpense());
+ }
+
+ if(table==='financial_budgets'&&budgetId===id){
+ setBudgetId(null);
+ setBudget(emptyBudget);
+ }
+
+ if(table==='financial_units'&&unitId===id){
+ setUnitId(null);
+ setUnit(emptyUnit);
+ }
+
+ }
  );
 
  }
 
  function editExpense(e:Expense){
+
  setExpenseId(e.id);
+
  setExpense({
  description:e.description,
  category:e.category,
  amount:String(e.amount),
  expense_date:e.expense_date
  });
+
  setTab('expenses');
+
  }
 
  function editBudget(b:Budget){
+
  setBudgetId(b.id);
+
  setBudget({
  category:b.category,
  phase:b.phase,
  description:b.description||'',
  planned_amount:String(b.planned_amount)
  });
+
  }
 
  function editUnit(u:Unit){
+
  setUnitId(u.id);
+
  setUnit({
  unit_name:u.unit_name,
  estimated_sale_price:String(u.estimated_sale_price),
@@ -568,14 +622,19 @@ export default function FinancialCenter({
  closing_date:u.closing_date||'',
  notes:u.notes||''
  });
+
  }
 
  function exportCSV(){
 
  const escape=(v:unknown)=>{
+
  let s=String(v??'');
+
  if(/^[=+\-@\t\r]/.test(s))s="'"+s;
+
  return '"'+s.replace(/"/g,'""')+'"';
+
  };
 
  const rows=[
@@ -597,8 +656,11 @@ export default function FinancialCenter({
  );
 
  const a=document.createElement('a');
+
  a.href=url;
+
  a.download=`${projectName.replace(/[^a-zA-Z0-9-]/g,'_')}-expenses.csv`;
+
  document.body.appendChild(a);
  a.click();
  a.remove();
@@ -607,14 +669,25 @@ export default function FinancialCenter({
 
  }
 
- const kpi=(label:string,value:string,sub:string,color='#092744')=>
+ const kpi=(
+ label:string,
+ value:string,
+ sub:string,
+ color='#092744'
+ )=>
  <div className="fc-kpi">
  <small>{label}</small>
  <strong style={{color}}>{value}</strong>
  <span>{sub}</span>
  </div>;
 
- const field=(label:string,value:string,onChange:(v:string)=>void,type='text',required=false)=>
+ const field=(
+ label:string,
+ value:string,
+ onChange:(v:string)=>void,
+ type='text',
+ required=false
+ )=>
  <label className="fc-field">
  <span>{label}</span>
  <input
@@ -627,13 +700,39 @@ export default function FinancialCenter({
  />
  </label>;
 
- const select=(label:string,value:string,options:string[],onChange:(v:string)=>void)=>
+ const select=(
+ label:string,
+ value:string,
+ options:string[],
+ onChange:(v:string)=>void
+ )=>
  <label className="fc-field">
  <span>{label}</span>
- <select value={value} onChange={e=>onChange(e.target.value)}>
- {options.map(x=><option key={x} value={x}>{x}</option>)}
+ <select value={value}
+ onChange={e=>onChange(e.target.value)}>
+ {options.map(x=>
+ <option key={x} value={x}>{x}</option>
+ )}
  </select>
  </label>;
+
+ const line=(
+ label:string,
+ value:string,
+ color='#092744'
+ )=>
+ <div className="fc-line">
+ <span>{label}</span>
+ <b style={{color}}>{value}</b>
+ </div>;
+
+ const independentTab=[
+ 'overview',
+ 'contracts',
+ 'invoices',
+ 'financing',
+ 'investors'
+ ].includes(tab);
 
  return <div className="fc">
 
@@ -681,6 +780,7 @@ export default function FinancialCenter({
  .fc .fc-muted{
  font-size:12px;
  color:#718096;
+ line-height:1.6;
  }
 
  .fc .fc-tabs{
@@ -835,7 +935,9 @@ export default function FinancialCenter({
  margin-bottom:6px;
  }
 
- .fc input:not([type=range]),.fc select,.fc textarea{
+ .fc input:not([type=range]),
+ .fc select,
+ .fc textarea{
  width:100%;
  min-width:0;
  border:1px solid #dbe5ef;
@@ -846,9 +948,14 @@ export default function FinancialCenter({
  font-size:16px;
  }
 
- .fc textarea{min-height:90px;resize:vertical}
+ .fc textarea{
+ min-height:90px;
+ resize:vertical;
+ }
 
- .fc .fc-full{grid-column:1/-1}
+ .fc .fc-full{
+ grid-column:1/-1;
+ }
 
  .fc .fc-actions{
  display:flex;
@@ -867,7 +974,9 @@ export default function FinancialCenter({
  border-bottom:1px solid #edf2f7;
  }
 
- .fc .fc-record:last-child{border-bottom:0}
+ .fc .fc-record:last-child{
+ border-bottom:0;
+ }
 
  .fc .fc-record-info{
  flex:1;
@@ -906,34 +1015,9 @@ export default function FinancialCenter({
  border-bottom:1px solid #edf2f7;
  }
 
- .fc .fc-chart{
- height:190px;
- display:flex;
- align-items:stretch;
- gap:10px;
- margin-top:20px;
- }
-
- .fc .fc-bar-col{
- flex:1;
- min-width:0;
- display:flex;
- flex-direction:column;
- align-items:center;
- justify-content:flex-end;
- gap:7px;
- }
-
- .fc .fc-bar{
- width:65%;
- max-width:46px;
- border-radius:7px 7px 0 0;
- background:linear-gradient(#65b5ff,#007aff);
- }
-
- .fc .fc-bar-col small{
- font-size:10px;
- color:#718096;
+ .fc .fc-line b{
+ text-align:right;
+ overflow-wrap:anywhere;
  }
 
  .fc .fc-alert{
@@ -983,355 +1067,287 @@ export default function FinancialCenter({
  .fc .fc-contracts,
  .fc .fc-invoices,
  .fc .fc-financing,
- .fc .fc-investors{
+ .fc .fc-investors,
+ .fc .fc-intelligence{
  min-width:0;
  }
 
+ .fc .fc-quick{
+ display:flex;
+ align-items:center;
+ gap:8px;
+ flex-wrap:wrap;
+ padding:14px;
+ border:1px solid #e2e8f0;
+ border-radius:16px;
+ background:white;
+ margin-bottom:16px;
+ }
+
  @media(max-width:900px){
- .fc .fc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+
+ .fc .fc-grid{
+ grid-template-columns:repeat(2,minmax(0,1fr))
+ }
+
  }
 
  @media(max-width:650px){
- .fc .fc-two{grid-template-columns:1fr}
+
+ .fc .fc-two{
+ grid-template-columns:1fr
+ }
+
  .fc .fc-hero{padding:20px}
+
  .fc .fc-kpi,.fc .fc-panel{padding:15px}
+
  .fc .fc-grid{gap:9px}
+
  .fc .fc-tabs button{flex:none}
+
  .fc .fc-record .fc-actions{width:100%}
+
  }
 
  @media(max-width:420px){
+
  .fc .fc-form{grid-template-columns:1fr}
+
  }
 
  `}</style>
 
  <header className="fc-header">
+
  <div>
- <span className="fc-eyebrow">BUILDPILOT FINANCE</span>
+
+ <span className="fc-eyebrow">
+ BUILDPILOT FINANCE
+ </span>
+
  <h2>Financial Command Center</h2>
- <span className="fc-muted">{projectName} · USD</span>
+
+ <span className="fc-muted">
+ {projectName} · USD
+ </span>
+
  </div>
 
- {tab!=='contracts'&&
- tab!=='invoices'&&
- tab!=='financing'&&
- tab!=='investors'&&
+ {!independentTab&&
  <button
  className="fc-secondary"
  disabled={loading||busy}
  onClick={()=>void refresh()}>
  ↻ Refresh
  </button>}
+
  </header>
 
  <nav className="fc-tabs">
+
  {tabs.map(t=>
+
  <button
  key={t.id}
+ disabled={busy}
  className={tab===t.id?'active':''}
- onClick={()=>setTab(t.id)}>
+ onClick={()=>{
+
+ setTab(t.id);
+
+ if(t.id==='overview'){
+ setOverviewVersion(v=>v+1);
+ }
+
+ }}>
  {t.icon} {t.name}
  </button>
+
  )}
+
  </nav>
 
- {tab==='contracts'?(
- <div className="fc-contracts">
- <Contracts
- key={`${userId}-${projectId}`}
- projectId={projectId}
- userId={userId}
- projectName={projectName}
- />
- </div>
- ):tab==='invoices'?(
- <div className="fc-invoices">
- <Invoices
- key={`${userId}-${projectId}`}
- projectId={projectId}
- userId={userId}
- projectName={projectName}
- />
- </div>
- ):tab==='financing'?(
- <div className="fc-financing">
- <Financing
- key={`${userId}-${projectId}`}
- projectId={projectId}
- userId={userId}
- projectName={projectName}
- />
- </div>
- ):tab==='investors'?(
- <div className="fc-investors">
- <Investors
- key={`${userId}-${projectId}`}
- projectId={projectId}
- userId={userId}
- projectName={projectName}
- />
- </div>
- ):<>
+ {tab==='overview'?(
 
- {error&&<p role="alert" className="fc-error">{error}</p>}
- {notice&&<p role="status" className="fc-notice">{notice}</p>}
+ <div className="fc-intelligence">
 
- {loading?<div className="fc-panel">
- Loading financial records...
- </div>:<>
-
- {tab==='overview'&&<>
-
- <div className="fc-hero">
-
- <small>PROJECTED PROFIT · BEFORE INCOME TAXES</small>
-
- <h2 style={{color:revenue===0?'white':profit>=0?'#86efac':'#fca5a5'}}>
- {revenue>0?money(profit):'Not configured'}
- </h2>
-
- <small>
- {revenue>0?`${margin.toFixed(1)}% projected margin`:
- 'Set expected revenue to calculate profitability'}
- </small>
-
- <div className="fc-hero-grid">
-
- <div>
- <small>Expected Revenue</small>
- <strong>{money(revenue)}</strong>
- </div>
-
- <div>
- <small>Estimated Total Cost</small>
- <strong>{money(costForecast)}</strong>
- </div>
-
- <div>
- <small>Projected ROI</small>
- <strong>{revenue>0?roi.toFixed(1)+'%':'—'}</strong>
- </div>
-
- <div>
- <small>Total Recorded Expenses</small>
- <strong>{money(spent)}</strong>
- </div>
-
- </div>
- </div>
-
- <div className="fc-grid">
-
- {kpi('Operating Budget',money(baseBudget),
- operatingBudgets.length?'Detailed budget':'Project budget','#007aff')}
-
- {kpi('Operating Expenses',money(operatingSpent),
- 'Recorded operating costs','#d97706')}
-
- {kpi('Budget Remaining',money(baseBudget-operatingSpent),
- 'Before future commitments',
- baseBudget-operatingSpent>=0?'#059669':'#dc2626')}
-
- {kpi('Contingency',money(profile.contingency),
- 'Additional reserve','#7c3aed')}
-
- </div>
-
- {operatingSpent>baseBudget&&
- <div className="fc-alert">
- Operating expenses exceed the current operating budget.
- </div>}
-
- {revenue===0&&
- <div className="fc-alert">
- Configure expected revenue or add unit sales to enable profit projections.
- </div>}
-
- <section className="fc-panel">
-
- <h3>Quick Actions</h3>
-
- <div className="fc-actions">
+ <div className="fc-quick">
 
  <button onClick={()=>setTab('expenses')}>
  + Add Expense
  </button>
 
- <button className="fc-secondary" onClick={()=>setTab('budgets')}>
+ <button className="fc-secondary"
+ onClick={()=>setTab('budgets')}>
  + Budget Item
  </button>
 
- <button className="fc-secondary" onClick={()=>setTab('contracts')}>
- Manage Contracts
+ <button className="fc-secondary"
+ onClick={()=>setTab('contracts')}>
+ Contracts
  </button>
 
- <button className="fc-secondary" onClick={()=>setTab('invoices')}>
+ <button className="fc-secondary"
+ onClick={()=>setTab('invoices')}>
  Invoices & Payments
  </button>
 
- <button className="fc-secondary" onClick={()=>setTab('financing')}>
- Construction Financing
+ <button className="fc-secondary"
+ onClick={()=>setTab('financing')}>
+ Financing
  </button>
 
- <button className="fc-secondary" onClick={()=>setTab('investors')}>
+ <button className="fc-secondary"
+ onClick={()=>setTab('investors')}>
  Investors & Equity
  </button>
 
- <button className="fc-secondary" onClick={()=>setTab('sales')}>
+ <button className="fc-secondary"
+ onClick={()=>setTab('sales')}>
  + Add Unit
  </button>
 
- <button className="fc-secondary" onClick={()=>setTab('simulator')}>
+ <button className="fc-secondary"
+ onClick={()=>setTab('simulator')}>
  Simulator
  </button>
 
- <button className="fc-secondary" onClick={exportCSV}>
- Export CSV
+ <button className="fc-secondary"
+ disabled={!ready||loading}
+ onClick={exportCSV}>
+ Export Expenses
  </button>
 
  </div>
 
- </section>
+ <FinancialIntelligence
+ key={`${userId}-${projectId}-${overviewVersion}`}
+ projectId={projectId}
+ userId={userId}
+ projectBudget={projectBudget}
+ projectName={projectName}
+ />
 
- <div className="fc-two">
-
- <section className="fc-panel">
-
- <h3>Budget Utilization</h3>
-
- <div style={{fontSize:32,fontWeight:800}}>
- {baseBudget>0?utilization.toFixed(1)+'%':'—'}
- </div>
-
- <div className="fc-progress">
- <div style={{
- width:`${Math.max(0,Math.min(100,utilization))}%`,
- background:utilization>100?'#dc2626':'#007aff'
- }}/>
- </div>
-
- <div className="fc-line">
- <span>Operating Budget</span>
- <b>{money(baseBudget)}</b>
- </div>
-
- <div className="fc-line">
- <span>Recorded Expenses</span>
- <b>{money(operatingSpent)}</b>
- </div>
-
- <div className="fc-line">
- <span>Remaining</span>
- <b>{money(baseBudget-operatingSpent)}</b>
- </div>
-
- </section>
-
- <section className="fc-panel">
-
- <h3>Monthly Expenses</h3>
-
- <span className="fc-muted">
- Last 6 months · Recorded expenses
- </span>
-
- <div className="fc-chart">
- {monthly.map((m,i)=>
- <div className="fc-bar-col" key={i}>
- <small>{money(m.amount)}</small>
- <div className="fc-bar" style={{
- height:`${Math.max(2,m.amount/maxMonth*130)}px`
- }}/>
- <small>{m.label}</small>
- </div>
- )}
- </div>
-
- </section>
-
- </div>
-
- <section className="fc-panel">
-
- <h3>Development Cost Forecast</h3>
-
- {[
- ['Operating Costs',Math.max(baseBudget,operatingSpent)],
- ['Land Acquisition',landForecast],
- ['Sales & Closing',closingForecast],
- ['Contingency',profile.contingency],
- ['Estimated Total Cost',costForecast]
- ].map(([label,value])=>
- <div className="fc-line" key={String(label)}>
- <span>{label}</span>
- <b>{money(Number(value))}</b>
- </div>
- )}
-
- <p className="fc-muted" style={{marginTop:12}}>
- Preliminary forecast. Outstanding contracts, invoices
- and financing records are not automatically included.
- Financing costs must be accounted for in the operating
- budget or recorded expenses as appropriate.
- Equity contributions and distributions are tracked
- separately from project revenue and expenses.
- </p>
-
- </section>
-
- <section className="fc-panel">
-
- <h3>Cost Breakdown</h3>
-
- {!breakdown.length&&
- <p className="fc-muted">No financial records yet.</p>}
-
- {breakdown.map(b=>
- <div key={b.category} style={{marginBottom:15}}>
- <div className="fc-line">
- <b>{b.category}</b>
- <span>{money(b.actual)}</span>
- </div>
- <div className="fc-progress">
- <div style={{
- width:`${spent>0?Math.min(100,b.actual/spent*100):0}%`,
- background:'#007aff'
- }}/>
- </div>
- <small className="fc-muted">
- Planned: {money(b.planned)}
- </small>
- </div>
- )}
-
- </section>
-
- <section className="fc-panel">
+ {ready&&<section className="fc-panel">
 
  <h3>Recent Expenses</h3>
 
  {expenses.slice(0,5).map(e=>
+
  <div className="fc-record" key={e.id}>
+
  <div className="fc-record-info">
+
  <b>{e.description}</b>
- <small>{e.category} · {e.expense_date}</small>
+
+ <small>
+ {e.category} · {e.expense_date}
+ </small>
+
  </div>
+
  <b>{money(e.amount)}</b>
+
  </div>
+
  )}
 
  {!expenses.length&&
- <p className="fc-muted">No expenses recorded.</p>}
+ <p className="fc-muted">
+ No expenses recorded.
+ </p>}
 
  <button className="fc-secondary"
  onClick={()=>setTab('expenses')}>
  View All Expenses
  </button>
 
- </section>
+ </section>}
 
- </>}
+ </div>
+
+ ):tab==='contracts'?(
+
+ <div className="fc-contracts">
+
+ <Contracts
+ key={`${userId}-${projectId}`}
+ projectId={projectId}
+ userId={userId}
+ projectName={projectName}
+ />
+
+ </div>
+
+ ):tab==='invoices'?(
+
+ <div className="fc-invoices">
+
+ <Invoices
+ key={`${userId}-${projectId}`}
+ projectId={projectId}
+ userId={userId}
+ projectName={projectName}
+ />
+
+ </div>
+
+ ):tab==='financing'?(
+
+ <div className="fc-financing">
+
+ <Financing
+ key={`${userId}-${projectId}`}
+ projectId={projectId}
+ userId={userId}
+ projectName={projectName}
+ />
+
+ </div>
+
+ ):tab==='investors'?(
+
+ <div className="fc-investors">
+
+ <Investors
+ key={`${userId}-${projectId}`}
+ projectId={projectId}
+ userId={userId}
+ projectName={projectName}
+ />
+
+ </div>
+
+ ):<>
+
+ {error&&
+ <p role="alert" className="fc-error">
+ {error}
+ </p>}
+
+ {notice&&
+ <p role="status" className="fc-notice">
+ {notice}
+ </p>}
+
+ {loading?<div className="fc-panel">
+
+ Loading financial records...
+
+ </div>:!ready?<section className="fc-panel">
+
+ <h3>Financial records unavailable</h3>
+
+ <p className="fc-muted">
+ Refresh before editing financial records.
+ </p>
+
+ <button onClick={()=>void refresh()}>
+ Try Again
+ </button>
+
+ </section>:<>
 
  {tab==='budgets'&&<>
 
@@ -1347,25 +1363,55 @@ export default function FinancialCenter({
  'Operating expenses','#d97706')}
 
  {kpi('Remaining',money(baseBudget-operatingSpent),
- 'Current operating budget','#059669')}
+ 'Current operating budget',
+ baseBudget-operatingSpent>=0?'#059669':'#dc2626')}
 
  </div>
 
  <div className="fc-alert">
+
  Detailed budget items replace the original operating
  budget in projections.
  Enter the complete operating budget, not just additional costs.
  Land and closing costs are managed separately.
+
  </div>
 
  <section className="fc-panel">
 
- <h3>{budgetId?'Edit Budget Item':'Add Budget Item'}</h3>
+ <h3>Budget Utilization</h3>
+
+ <h2>
+ {baseBudget>0?utilization.toFixed(1)+'%':'—'}
+ </h2>
+
+ <div className="fc-progress">
+
+ <div style={{
+ width:`${Math.max(0,Math.min(100,utilization))}%`,
+ background:utilization>100?'#dc2626':'#007aff'
+ }}/>
+
+ </div>
+
+ {line('Operating Budget',money(baseBudget))}
+ {line('Recorded Costs',money(operatingSpent))}
+ {line('Remaining',money(baseBudget-operatingSpent))}
+
+ </section>
+
+ <section className="fc-panel">
+
+ <h3>
+ {budgetId?'Edit Budget Item':'Add Budget Item'}
+ </h3>
 
  <form className="fc-form" onSubmit={saveBudget}>
 
  {select('Category',budget.category,
- categories.filter(c=>!['Land Acquisition','Sales & Closing'].includes(c)),
+ categories.filter(c=>
+ !['Land Acquisition','Sales & Closing'].includes(c)
+ ),
  v=>setBudget({...budget,category:v}))}
 
  {select('Construction Phase',budget.phase,phases,
@@ -1379,12 +1425,16 @@ export default function FinancialCenter({
 
  <div className="fc-actions fc-full">
 
- <button disabled={busy}>
+ <button disabled={busy||!ready}>
  {budgetId?'Update Budget':'Save Budget'}
  </button>
 
- {budgetId&&<button type="button" className="fc-secondary"
- onClick={()=>{setBudgetId(null);setBudget(emptyBudget)}}>
+ {budgetId&&
+ <button type="button" className="fc-secondary"
+ onClick={()=>{
+ setBudgetId(null);
+ setBudget(emptyBudget);
+ }}>
  Cancel
  </button>}
 
@@ -1399,14 +1449,22 @@ export default function FinancialCenter({
  <h3>Budget Items</h3>
 
  {!budgets.length&&
- <p className="fc-muted">No detailed budget items.</p>}
+ <p className="fc-muted">
+ No detailed budget items.
+ </p>}
 
  {budgets.map(b=>
+
  <div className="fc-record" key={b.id}>
 
  <div className="fc-record-info">
+
  <b>{b.category}</b>
- <small>{b.phase} · {b.description||'Budget allocation'}</small>
+
+ <small>
+ {b.phase} · {b.description||'Budget allocation'}
+ </small>
+
  </div>
 
  <b>{money(b.planned_amount)}</b>
@@ -1414,18 +1472,23 @@ export default function FinancialCenter({
  <div className="fc-actions">
 
  <button className="fc-secondary"
+ disabled={busy}
  onClick={()=>editBudget(b)}>
  Edit
  </button>
 
- <button className="fc-danger" disabled={busy}
- onClick={()=>remove('financial_budgets',b.id,b.category)}>
+ <button className="fc-danger"
+ disabled={busy}
+ onClick={()=>remove(
+ 'financial_budgets',b.id,b.category
+ )}>
  Delete
  </button>
 
  </div>
 
  </div>
+
  )}
 
  </section>
@@ -1470,12 +1533,16 @@ export default function FinancialCenter({
 
  <div className="fc-actions fc-full">
 
- <button disabled={busy}>
+ <button disabled={busy||!ready}>
  {expenseId?'Update Expense':'Save Expense'}
  </button>
 
- {expenseId&&<button type="button" className="fc-secondary"
- onClick={()=>{setExpenseId(null);setExpense(emptyExpense())}}>
+ {expenseId&&
+ <button type="button" className="fc-secondary"
+ onClick={()=>{
+ setExpenseId(null);
+ setExpense(emptyExpense());
+ }}>
  Cancel
  </button>}
 
@@ -1497,28 +1564,46 @@ export default function FinancialCenter({
  onChange={e=>setSearch(e.target.value)}
  />
 
- <select value={filter} onChange={e=>setFilter(e.target.value)}>
+ <select value={filter}
+ onChange={e=>setFilter(e.target.value)}>
+
  <option value="all">All Categories</option>
- {categoryNames.map(c=><option key={c}>{c}</option>)}
+
+ {categoryNames.map(c=>
+ <option key={c}>{c}</option>
+ )}
+
  </select>
 
  </div>
 
  <div className="fc-actions" style={{marginTop:14}}>
- <button className="fc-secondary" onClick={exportCSV}>
+
+ <button className="fc-secondary"
+ onClick={exportCSV}>
  Export All Expenses
  </button>
+
  </div>
 
  {expenses.filter(e=>
+
  (filter==='all'||e.category===filter)&&
- (e.description+' '+e.category).toLowerCase().includes(search.toLowerCase())
+ (e.description+' '+e.category)
+ .toLowerCase().includes(search.toLowerCase())
+
  ).map(e=>
+
  <div className="fc-record" key={e.id}>
 
  <div className="fc-record-info">
+
  <b>{e.description}</b>
- <small>{e.category} · {e.expense_date}</small>
+
+ <small>
+ {e.category} · {e.expense_date}
+ </small>
+
  </div>
 
  <b>{money(e.amount)}</b>
@@ -1526,22 +1611,29 @@ export default function FinancialCenter({
  <div className="fc-actions">
 
  <button className="fc-secondary"
+ disabled={busy}
  onClick={()=>editExpense(e)}>
  Edit
  </button>
 
- <button className="fc-danger" disabled={busy}
- onClick={()=>remove('project_expenses',e.id,e.description)}>
+ <button className="fc-danger"
+ disabled={busy}
+ onClick={()=>remove(
+ 'project_expenses',e.id,e.description
+ )}>
  Delete
  </button>
 
  </div>
 
  </div>
+
  )}
 
  {!expenses.length&&
- <p className="fc-muted">No expenses recorded.</p>}
+ <p className="fc-muted">
+ No expenses recorded.
+ </p>}
 
  </section>
 
@@ -1557,8 +1649,9 @@ export default function FinancialCenter({
  {kpi('Expected Revenue',money(revenue),
  'Actual or estimated sales','#059669')}
 
- {kpi('Units Sold',String(units.filter(u=>u.sale_status==='sold').length),
- 'Completed sales')}
+ {kpi('Units Sold',String(units.filter(
+ u=>u.sale_status==='sold'
+ ).length),'Completed sales')}
 
  {kpi('Closing Forecast',money(closingForecast),
  'Estimated or recorded costs','#d97706')}
@@ -1591,7 +1684,9 @@ export default function FinancialCenter({
  <span>Sale Status</span>
 
  <select value={unit.sale_status}
- onChange={e=>setUnit({...unit,sale_status:e.target.value})}>
+ onChange={e=>setUnit({
+ ...unit,sale_status:e.target.value
+ })}>
 
  <option value="available">Available</option>
  <option value="listed">Listed</option>
@@ -1610,18 +1705,24 @@ export default function FinancialCenter({
  <span>Notes</span>
 
  <textarea value={unit.notes}
- onChange={e=>setUnit({...unit,notes:e.target.value})}/>
+ onChange={e=>setUnit({
+ ...unit,notes:e.target.value
+ })}/>
 
  </label>
 
  <div className="fc-actions fc-full">
 
- <button disabled={busy}>
+ <button disabled={busy||!ready}>
  {unitId?'Update Unit':'Save Unit'}
  </button>
 
- {unitId&&<button type="button" className="fc-secondary"
- onClick={()=>{setUnitId(null);setUnit(emptyUnit)}}>
+ {unitId&&
+ <button type="button" className="fc-secondary"
+ onClick={()=>{
+ setUnitId(null);
+ setUnit(emptyUnit);
+ }}>
  Cancel
  </button>}
 
@@ -1635,60 +1736,76 @@ export default function FinancialCenter({
 
  {units.map(u=>{
 
- const price=num(u.actual_sale_price??u.estimated_sale_price);
+ const price=num(
+ u.actual_sale_price??u.estimated_sale_price
+ );
 
- const closing=num(u.actual_closing_cost??u.estimated_closing_cost);
+ const closing=num(
+ u.actual_closing_cost??u.estimated_closing_cost
+ );
 
- const sharedCost=Math.max(baseBudget,operatingSpent)+
- landForecast+num(profile.contingency);
+ const sharedCost=
+ Math.max(baseBudget,operatingSpent)+
+ landForecast+
+ num(profile.contingency)+
+ Math.max(0,closingForecast-unitClosing);
 
- const allocation=units.length?sharedCost/units.length:0;
+ const allocation=units.length
+ ?sharedCost/units.length:0;
 
  const unitProfit=price-closing-allocation;
 
  return <section className="fc-panel" key={u.id}>
 
  <div className="fc-line">
- <h3 style={{margin:0}}>{u.unit_name}</h3>
- <span className="fc-tag">{u.sale_status.replace(/_/g,' ')}</span>
+
+ <h3 style={{margin:0}}>
+ {u.unit_name}
+ </h3>
+
+ <span className="fc-tag">
+ {u.sale_status.replace(/_/g,' ')}
+ </span>
+
  </div>
 
  <small className="fc-muted">Sale Price</small>
 
- <h2 style={{margin:'10px 0'}}>{money(price)}</h2>
+ <h2 style={{margin:'10px 0'}}>
+ {money(price)}
+ </h2>
 
- <div className="fc-line">
- <span>Allocated Shared Costs</span>
- <b>{money(allocation)}</b>
- </div>
+ {line('Allocated Shared Costs',money(allocation))}
 
- <div className="fc-line">
- <span>Unit Closing Costs</span>
- <b>{money(closing)}</b>
- </div>
+ {line('Unit Closing Costs',money(closing))}
 
- <div className="fc-line">
- <b>Estimated Unit Profit</b>
- <b style={{color:unitProfit>=0?'#059669':'#dc2626'}}>
- {money(unitProfit)}
- </b>
- </div>
+ {line('Estimated Unit Profit',money(unitProfit),
+ unitProfit>=0?'#059669':'#dc2626')}
+
+ {line('Estimated Margin',
+ price>0?(unitProfit/price*100).toFixed(1)+'%':'—')}
 
  <p className="fc-muted" style={{marginTop:12}}>
- Equal allocation of shared costs.
- Unit-specific costs and unallocated closing
- expenses are not yet reconciled.
+
+ Equal allocation of shared project costs and
+ unallocated closing expenses.
+ Unit-specific costs are not yet reconciled.
+
  </p>
 
  <div className="fc-actions">
 
  <button className="fc-secondary"
+ disabled={busy}
  onClick={()=>editUnit(u)}>
  Edit
  </button>
 
- <button className="fc-danger" disabled={busy}
- onClick={()=>remove('financial_units',u.id,u.unit_name)}>
+ <button className="fc-danger"
+ disabled={busy}
+ onClick={()=>remove(
+ 'financial_units',u.id,u.unit_name
+ )}>
  Delete
  </button>
 
@@ -1700,6 +1817,13 @@ export default function FinancialCenter({
 
  </div>
 
+ {!units.length&&
+ <section className="fc-panel">
+
+ No units registered.
+
+ </section>}
+
  </>}
 
  {tab==='simulator'&&<>
@@ -1708,39 +1832,64 @@ export default function FinancialCenter({
 
  <small>SIMULATED PROJECT PROFIT</small>
 
- <h2 style={{color:simulatedProfit>=0?'#86efac':'#fca5a5'}}>
- {money(simulatedProfit)}
+ <h2 style={{
+ color:simulatedProfit>=0?'#86efac':'#fca5a5'
+ }}>
+ {revenue>0?money(simulatedProfit):'Not configured'}
  </h2>
 
- <small>Scenario analysis · Changes are not saved</small>
+ <small>
+ Scenario analysis · Changes are not saved
+ </small>
 
  <div className="fc-hero-grid">
 
  <div>
+
  <small>Simulated Revenue</small>
+
  <strong>{money(simulatedRevenue)}</strong>
+
  </div>
 
  <div>
+
  <small>Simulated Total Cost</small>
+
  <strong>{money(simulatedCost)}</strong>
+
  </div>
 
  <div>
+
  <small>ROI</small>
- <strong>{simulatedCost>0?(simulatedProfit/simulatedCost*100).toFixed(1)+'%':'—'}</strong>
+
+ <strong>
+ {revenue>0&&simulatedCost>0
+ ?(simulatedProfit/simulatedCost*100).toFixed(1)+'%'
+ :'—'}
+ </strong>
+
  </div>
 
  <div>
+
  <small>Profit Margin</small>
- <strong>{simulatedRevenue>0?(simulatedProfit/simulatedRevenue*100).toFixed(1)+'%':'—'}</strong>
- </div>
+
+ <strong>
+ {simulatedRevenue>0
+ ?(simulatedProfit/simulatedRevenue*100).toFixed(1)+'%'
+ :'—'}
+ </strong>
 
  </div>
 
  </div>
 
- {revenue===0&&<div className="fc-alert">
+ </div>
+
+ {revenue===0&&
+ <div className="fc-alert">
  Configure revenue before using profitability scenarios.
  </div>}
 
@@ -1748,67 +1897,84 @@ export default function FinancialCenter({
 
  <h3>Financial Scenario Simulator</h3>
 
+ <p className="fc-muted">
+ Completed sales remain fixed.
+ Sale price adjustments apply to unsold units.
+ </p>
+
  <div className="fc-slider">
 
- <div className="fc-line">
- <b>Sale Price Variation</b>
- <b>{saleChange>0?'+':''}{saleChange}%</b>
- </div>
+ {line('Unsold Sale Price Variation',
+ `${saleChange>0?'+':''}${saleChange}%`)}
 
- <input type="range" min="-30" max="30" step="1"
+ <input
+ type="range"
+ min="-30"
+ max="30"
+ step="1"
+ aria-label="Sale price variation"
  value={saleChange}
- onChange={e=>setSaleChange(num(e.target.value))}/>
+ onChange={e=>setSaleChange(num(e.target.value))}
+ />
 
  </div>
 
  <div className="fc-slider">
 
- <div className="fc-line">
- <b>Operating Cost Overrun</b>
- <b>+{costChange}%</b>
- </div>
+ {line('Operating Cost Overrun',`+${costChange}%`)}
 
- <input type="range" min="0" max="50" step="1"
+ <input
+ type="range"
+ min="0"
+ max="50"
+ step="1"
+ aria-label="Operating cost overrun"
  value={costChange}
- onChange={e=>setCostChange(num(e.target.value))}/>
+ onChange={e=>setCostChange(num(e.target.value))}
+ />
 
  </div>
 
  <div className="fc-slider">
 
- <div className="fc-line">
- <b>Additional Financing Costs</b>
- <b>{money(extraInterest)}</b>
- </div>
+ {line('Additional Financing Costs',money(extraInterest))}
 
- <input type="range" min="0" max="250000" step="2500"
+ <input
+ type="range"
+ min="0"
+ max="250000"
+ step="2500"
+ aria-label="Additional financing costs"
  value={extraInterest}
- onChange={e=>setExtraInterest(num(e.target.value))}/>
+ onChange={e=>setExtraInterest(num(e.target.value))}
+ />
 
  </div>
 
- <div className="fc-line">
- <span>Original Projected Profit</span>
- <b>{money(profit)}</b>
- </div>
+ {line('Original Projected Profit',
+ revenue>0?money(profit):'—')}
 
- <div className="fc-line">
- <span>Simulated Profit</span>
- <b>{money(simulatedProfit)}</b>
- </div>
+ {line('Original Projected ROI',
+ revenue>0&&costForecast>0?roi.toFixed(1)+'%':'—')}
 
- <div className="fc-line">
- <span>Profit Impact</span>
- <b style={{color:simulatedProfit-profit>=0?'#059669':'#dc2626'}}>
- {money(simulatedProfit-profit)}
- </b>
- </div>
+ {line('Original Profit Margin',
+ revenue>0?margin.toFixed(1)+'%':'—')}
 
- <button className="fc-secondary" style={{marginTop:18}}
+ {line('Simulated Profit',
+ revenue>0?money(simulatedProfit):'—')}
+
+ {line('Profit Impact',
+ revenue>0?money(simulatedProfit-profit):'—',
+ simulatedProfit-profit>=0?'#059669':'#dc2626')}
+
+ <button className="fc-secondary"
+ style={{marginTop:18}}
  onClick={()=>{
+
  setSaleChange(0);
  setCostChange(0);
  setExtraInterest(0);
+
  }}>
  Reset Simulation
  </button>
@@ -1846,12 +2012,18 @@ export default function FinancialCenter({
  <span>Financial Notes</span>
 
  <textarea value={profile.notes}
- onChange={e=>setProfile({...profile,notes:e.target.value})}/>
+ onChange={e=>setProfile({
+ ...profile,notes:e.target.value
+ })}/>
 
  </label>
 
  <div className="fc-full">
- <button disabled={busy}>Save Financial Settings</button>
+
+ <button disabled={busy||!ready}>
+ Save Financial Settings
+ </button>
+
  </div>
 
  </form>
@@ -1862,43 +2034,44 @@ export default function FinancialCenter({
 
  <h3>Calculation Rules</h3>
 
- <div className="fc-line">
- <span>Currency</span><b>USD</b>
- </div>
+ {line('Currency','USD')}
 
- <div className="fc-line">
- <span>Revenue Source</span>
- <b>{units.length?'Registered Units':'Project Estimate'}</b>
- </div>
+ {line('Revenue Source',
+ units.length?'Registered Units':'Project Estimate')}
 
- <div className="fc-line">
- <span>Operating Budget Source</span>
- <b>{operatingBudgets.length?'Detailed Budget':'Project Budget'}</b>
- </div>
+ {line('Operating Budget Source',
+ operatingBudgets.length?'Detailed Budget':'Project Budget')}
 
  <p className="fc-muted" style={{marginTop:14}}>
+
  Operating budgets must exclude land, closing costs
  and the separate contingency reserve.
  Land and closing forecasts use the higher of the
  configured estimate or recorded expenses.
  Recorded expenses are not verified payments.
+
  </p>
 
  <p className="fc-muted">
+
  Contract commitments and approved change orders
  are tracked separately.
  They are not automatically added to expenses
  or the cost forecast.
+
  </p>
 
  <p className="fc-muted">
+
  Invoices and payments are managed in a dedicated module.
  Recorded payments are not automatically added to expenses
  or the development cost forecast.
  Automatic financial reconciliation is not yet enabled.
+
  </p>
 
  <p className="fc-muted">
+
  Construction Financing tracks loans, draw requests,
  disbursements, principal repayments, accrued interest
  and fees.
@@ -1909,9 +2082,11 @@ export default function FinancialCenter({
  without duplicating expenses.
  Loan proceeds are not sales revenue.
  Principal repayments are not operating expenses.
+
  </p>
 
  <p className="fc-muted">
+
  Investors & Equity tracks investor commitments,
  ownership percentages, capital contributions,
  capital returns and profit distributions.
@@ -1922,24 +2097,33 @@ export default function FinancialCenter({
  are recorded manually.
  Automatic distribution waterfalls and financial
  reconciliation are not enabled.
+
  </p>
 
- <div className="fc-line">
- <span>Financing Module</span>
- <b style={{color:'#059669'}}>Available</b>
- </div>
+ <p className="fc-muted">
 
- <div className="fc-line">
- <span>Investors & Equity Module</span>
- <b style={{color:'#059669'}}>Available</b>
- </div>
+ Financial Intelligence consolidates existing financial
+ indicators without creating new accounting transactions.
+ Scheduled cash flow is a partial forecast.
+ Liquidity scenarios require manually verified cash
+ and remaining funding requirements.
 
- <div className="fc-line">
- <span>Automatic Financial Reconciliation</span>
- <b>Not enabled</b>
- </div>
+ </p>
+
+ {line('Financial Intelligence','Available','#059669')}
+
+ {line('Financing Module','Available','#059669')}
+
+ {line('Investors & Equity Module','Available','#059669')}
+
+ {line('Automatic Financial Reconciliation','Not enabled')}
 
  <div className="fc-actions" style={{marginTop:16}}>
+
+ <button className="fc-secondary"
+ onClick={()=>setTab('overview')}>
+ Open Financial Intelligence
+ </button>
 
  <button className="fc-secondary"
  onClick={()=>setTab('financing')}>
