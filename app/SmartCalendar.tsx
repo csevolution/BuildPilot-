@@ -1,3 +1,4 @@
+
 "use client";
 
 import {useEffect,useMemo,useState} from "react";
@@ -13,6 +14,7 @@ type Project={
 };
 
 type Task={
+ id?:string;
  project_id:string;
  status:string;
  title?:string;
@@ -138,6 +140,12 @@ function emptyForm(date:string,projectId=""){
  };
 }
 
+function hiddenKey(e:EventItem){
+ return JSON.stringify([
+ e.id,e.projectId,e.date
+ ]);
+}
+
 export default function SmartCalendar({
  projects,tasks,onOpenProject
 }:Props){
@@ -155,9 +163,13 @@ export default function SmartCalendar({
  const [error,setError]=useState("");
  const [message,setMessage]=useState("");
 
+ const [hidden,setHidden]=useState<string[]>([]);
+ const [showHidden,setShowHidden]=useState(false);
+
  const [selectedEvent,setSelectedEvent]=useState<EventItem|null>(null);
  const [editor,setEditor]=useState(false);
  const [editing,setEditing]=useState<string|null>(null);
+ const [rescheduling,setRescheduling]=useState(false);
  const [form,setForm]=useState(()=>emptyForm(day(new Date())));
 
  const today=day(new Date());
@@ -166,6 +178,8 @@ export default function SmartCalendar({
  ()=>projects.filter(p=>p.status!=="archived"),
  [projects]
  );
+
+ const storageKey=`buildpilot-calendar-hidden-v2-${userId}`;
 
  async function loadEvents(id:string){
 
@@ -238,6 +252,31 @@ export default function SmartCalendar({
 
  if(!userId)return;
 
+ try{
+
+ const saved=localStorage.getItem(storageKey);
+
+ const values=saved?JSON.parse(saved):[];
+
+ setHidden(
+ Array.isArray(values)
+ ?values.filter(x=>typeof x==="string")
+ :[]
+ );
+
+ }catch{
+
+ setHidden([]);
+ setError("Could not read hidden calendar events.");
+
+ }
+
+ },[userId,storageKey]);
+
+ useEffect(()=>{
+
+ if(!userId)return;
+
  const refresh=()=>{
 
  if(document.visibilityState==="visible"){
@@ -265,23 +304,59 @@ export default function SmartCalendar({
 
  },[userId]);
 
- const events=useMemo(()=>{
+ useEffect(()=>{
+
+ if(!editor&&!selectedEvent&&!showHidden)return;
+
+ function escape(e:KeyboardEvent){
+
+ if(e.key==="Escape"&&!busy){
+
+ setEditor(false);
+ setSelectedEvent(null);
+ setShowHidden(false);
+ setEditing(null);
+ setRescheduling(false);
+ setError("");
+
+ }
+
+ }
+
+ window.addEventListener("keydown",escape);
+
+ return()=>window.removeEventListener("keydown",escape);
+
+ },[editor,selectedEvent,showHidden,busy]);
+
+ const allEvents=useMemo(()=>{
 
  const result:EventItem[]=[];
 
  const map=new Map(live.map(p=>[p.id,p]));
 
- tasks.forEach((t,i)=>{
+ const taskKeys=new Map<string,number>();
+
+ tasks.forEach(t=>{
 
  const p=map.get(t.project_id);
 
- if(!p||!t.due_date||t.status==="done")return;
+ if(!p||!t.due_date||
+ ["done","completed"].includes(t.status))return;
 
  const name=t.title||t.name||"Task";
  const due=t.due_date.slice(0,10);
 
+ const base=t.id
+ ?`task-${t.id}`
+ :`task-${JSON.stringify([p.id,name,due])}`;
+
+ const occurrence=taskKeys.get(base)||0;
+
+ taskKeys.set(base,occurrence+1);
+
  result.push({
- id:`task-${i}`,
+ id:`${base}-${occurrence}`,
  projectId:p.id,
  projectName:p.name,
  title:name,
@@ -342,6 +417,14 @@ export default function SmartCalendar({
 
  },[live,tasks,cloud,today]);
 
+ const hiddenEvents=allEvents.filter(e=>
+ !e.custom&&hidden.includes(hiddenKey(e))
+ );
+
+ const events=allEvents.filter(e=>
+ e.custom||!hidden.includes(hiddenKey(e))
+ );
+
  const filtered=events.filter(e=>
  (projectFilter==="all"||e.projectId===projectFilter)&&
  (typeFilter==="all"||e.type===typeFilter)
@@ -399,7 +482,18 @@ export default function SmartCalendar({
 
  }
 
- function createEvent(){
+ function openEvent(e:EventItem){
+
+ setError("");
+ setMessage("");
+ setSelectedDay(e.date);
+ setSelectedEvent(e);
+
+ }
+
+ function createEvent(date=selectedDay){
+
+ if(!userId||loading||busy)return;
 
  if(!live.length){
  setError("Create a project before adding an event.");
@@ -409,10 +503,11 @@ export default function SmartCalendar({
  setError("");
  setMessage("");
  setEditing(null);
+ setRescheduling(false);
  setSelectedEvent(null);
 
  setForm(emptyForm(
- selectedDay,
+ date,
  projectFilter!=="all"&&live.some(p=>p.id===projectFilter)
  ?projectFilter:live[0].id
  ));
@@ -421,15 +516,50 @@ export default function SmartCalendar({
 
  }
 
- function editEvent(e:EventItem){
+ function selectDate(d:Date,rows:EventItem[]){
+
+ const key=day(d);
+
+ setSelectedDay(key);
+ setCursor(d);
+
+ if(rows.length===0){
+
+ createEvent(key);
+
+ }else if(rows.length===1){
+
+ openEvent(rows[0]);
+
+ }else{
+
+ window.requestAnimationFrame(()=>{
+ document.getElementById("sc-day-agenda")
+ ?.scrollIntoView({
+ behavior:"smooth",
+ block:"nearest"
+ });
+ });
+
+ }
+
+ }
+
+ function editEvent(e:EventItem,dateOnly=false){
 
  const row=cloud.find(x=>x.id===e.id);
 
- if(!row)return;
+ if(!row){
+
+ setError("This event is no longer available.");
+ return;
+
+ }
 
  setError("");
  setMessage("");
  setEditing(row.id);
+ setRescheduling(dateOnly);
 
  setForm({
  project_id:row.project_id,
@@ -442,6 +572,84 @@ export default function SmartCalendar({
 
  setSelectedEvent(null);
  setEditor(true);
+
+ }
+
+ function saveHidden(values:string[]){
+
+ if(!userId)return false;
+
+ try{
+
+ localStorage.setItem(
+ storageKey,
+ JSON.stringify(values)
+ );
+
+ setHidden(values);
+
+ return true;
+
+ }catch{
+
+ setError("Could not save calendar preferences on this device.");
+
+ return false;
+
+ }
+
+ }
+
+ function hideEvent(e:EventItem){
+
+ if(e.custom||!userId||busy)return;
+
+ if(!window.confirm(
+ `Remove "${e.title}" from this calendar? The original project or task will not be changed.`
+ ))return;
+
+ setError("");
+ setMessage("");
+
+ const next=Array.from(
+ new Set([...hidden,hiddenKey(e)])
+ );
+
+ if(!saveHidden(next))return;
+
+ setSelectedEvent(null);
+
+ setMessage(
+ "Event removed from this calendar. Original record preserved."
+ );
+
+ }
+
+ function restoreEvent(e:EventItem){
+
+ setError("");
+ setMessage("");
+
+ if(!saveHidden(
+ hidden.filter(x=>x!==hiddenKey(e))
+ ))return;
+
+ setMessage("Event restored successfully.");
+
+ }
+
+ function restoreAll(){
+
+ if(!window.confirm(
+ "Restore all hidden automatic events on this device?"
+ ))return;
+
+ setError("");
+
+ if(!saveHidden([]))return;
+
+ setShowHidden(false);
+ setMessage("All hidden events restored.");
 
  }
 
@@ -480,7 +688,15 @@ export default function SmartCalendar({
  const result=editing
  ?await supabase
  .from("calendar_events")
- .update(payload)
+ .update(
+ rescheduling
+ ?{
+ event_date:payload.event_date,
+ event_time:payload.event_time,
+ updated_at:payload.updated_at
+ }
+ :payload
+ )
  .eq("id",editing)
  .eq("user_id",userId)
  .select()
@@ -500,13 +716,14 @@ export default function SmartCalendar({
  saved
  ]);
 
- setSelectedDay(form.event_date);
- setCursor(parse(form.event_date));
+ setSelectedDay(saved.event_date);
+ setCursor(parse(saved.event_date));
  setProjectFilter("all");
  setTypeFilter("all");
 
  setEditor(false);
  setEditing(null);
+ setRescheduling(false);
  setMessage("Event saved successfully.");
 
  }catch(e){
@@ -528,7 +745,9 @@ export default function SmartCalendar({
 
  if(!e.custom||!userId||busy)return;
 
- if(!window.confirm(`Delete "${e.title}"?`))return;
+ if(!window.confirm(
+ `Permanently delete "${e.title}"?`
+ ))return;
 
  setBusy(true);
  setError("");
@@ -565,16 +784,33 @@ export default function SmartCalendar({
 
  }
 
+ function closeDetails(){
+
+ if(busy)return;
+
+ setSelectedEvent(null);
+ setError("");
+
+ }
+
+ function closeEditor(){
+
+ if(busy)return;
+
+ setEditor(false);
+ setEditing(null);
+ setRescheduling(false);
+ setError("");
+
+ }
+
  function eventRow(e:EventItem){
 
  return <button
  key={e.id}
  type="button"
  className="sc-event"
- onClick={()=>{
- setError("");
- setSelectedEvent(e);
- }}>
+ onClick={()=>openEvent(e)}>
 
  <span className="sc-line"
  style={{background:colors[e.type]}}/>
@@ -595,6 +831,8 @@ export default function SmartCalendar({
  style={{color:colors[e.type]}}>
  {labels[e.type]}
  </span>
+
+ <span className="sc-chevron">›</span>
 
  </button>;
 
@@ -630,6 +868,7 @@ export default function SmartCalendar({
  .sc-muted{
  color:#64748b;
  font-size:13px;
+ line-height:1.6;
  }
 
  .sc-stats{
@@ -717,7 +956,7 @@ export default function SmartCalendar({
 
  .sc-calendar button:disabled{
  opacity:.5;
- cursor:wait;
+ cursor:not-allowed;
  }
 
  .sc-view{
@@ -780,7 +1019,6 @@ export default function SmartCalendar({
  min-width:0;
  min-height:110px;
  padding:7px!important;
- margin:0!important;
  background:white!important;
  color:#142744!important;
  border:0!important;
@@ -789,7 +1027,10 @@ export default function SmartCalendar({
  border-radius:0!important;
  text-align:left;
  overflow:hidden;
- box-shadow:none!important;
+ }
+
+ .sc-day:hover{
+ background:#f5f9ff!important;
  }
 
  .sc-calendar .sc-outside{
@@ -800,6 +1041,19 @@ export default function SmartCalendar({
  .sc-calendar .sc-selected{
  background:#edf4ff!important;
  box-shadow:inset 0 0 0 2px #0866ef!important;
+ }
+
+ .sc-calendar .sc-dayhead{
+ display:flex!important;
+ align-items:center;
+ justify-content:space-between;
+ width:100%;
+ background:transparent!important;
+ color:inherit!important;
+ border:0!important;
+ padding:0!important;
+ margin:0!important;
+ box-shadow:none!important;
  }
 
  .sc-number{
@@ -817,17 +1071,38 @@ export default function SmartCalendar({
  color:white;
  }
 
- .sc-chip{
- display:block;
- font-size:10px;
+ .sc-plus{
+ color:#0866ef;
+ font-size:19px;
+ opacity:0;
+ }
+
+ .sc-day:hover .sc-plus,
+ .sc-day:focus-within .sc-plus{
+ opacity:1;
+ }
+
+ .sc-calendar .sc-chip{
+ display:block!important;
+ width:100%;
+ min-width:0;
+ font-size:10px!important;
  line-height:1.3;
- padding:4px 5px;
- border-left:3px solid;
- border-radius:4px;
+ text-align:left;
+ padding:5px!important;
+ margin:0!important;
+ border:0!important;
+ border-left:3px solid!important;
+ border-radius:5px!important;
  overflow:hidden;
  text-overflow:ellipsis;
  white-space:nowrap;
- background:#f1f5fb;
+ background:#f1f5fb!important;
+ box-shadow:none!important;
+ }
+
+ .sc-calendar .sc-chip:hover{
+ background:#e3edff!important;
  }
 
  .sc-dots{
@@ -845,9 +1120,14 @@ export default function SmartCalendar({
  flex-shrink:0;
  }
 
- .sc-more{
- color:#64748b;
- font-size:10px;
+ .sc-calendar .sc-more{
+ color:#64748b!important;
+ background:transparent!important;
+ border:0!important;
+ box-shadow:none!important;
+ font-size:10px!important;
+ padding:4px!important;
+ margin:0!important;
  }
 
  .sc-legend{
@@ -879,6 +1159,10 @@ export default function SmartCalendar({
  background:#f8faff!important;
  color:#142744!important;
  box-shadow:none!important;
+ }
+
+ .sc-event:hover{
+ background:#edf4ff!important;
  }
 
  .sc-line{
@@ -913,6 +1197,11 @@ export default function SmartCalendar({
  text-align:right;
  }
 
+ .sc-chevron{
+ color:#94a3b8;
+ font-size:23px;
+ }
+
  .sc-agenda{
  display:flex;
  align-items:center;
@@ -932,6 +1221,7 @@ export default function SmartCalendar({
  inset:0;
  z-index:20000;
  background:#10244988;
+ backdrop-filter:blur(4px);
  display:flex;
  align-items:center;
  justify-content:center;
@@ -945,20 +1235,96 @@ export default function SmartCalendar({
  max-width:500px;
  max-height:85dvh;
  overflow:auto;
- border-radius:20px;
- padding:20px;
+ border-radius:24px;
+ padding:22px;
  box-shadow:0 20px 60px #0002;
  }
 
  .sc-dialog h3{
  margin:0 0 16px;
  font-size:22px;
+ letter-spacing:-.5px;
  }
 
  .sc-dialog p{
  color:#64748b;
  overflow-wrap:anywhere;
  white-space:pre-wrap;
+ }
+
+ .sc-dialog-top{
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ gap:12px;
+ margin-bottom:16px;
+ }
+
+ .sc-dialog-top h3{
+ margin:0;
+ }
+
+ .sc-calendar .sc-close{
+ display:grid!important;
+ place-items:center;
+ background:#eef2f7!important;
+ color:#64748b!important;
+ width:34px;
+ height:34px;
+ border-radius:50%!important;
+ border:0!important;
+ padding:0!important;
+ margin:0!important;
+ font-size:21px!important;
+ box-shadow:none!important;
+ flex-shrink:0;
+ }
+
+ .sc-detail-card{
+ background:#f4f7fc;
+ border:1px solid #e7edf6;
+ border-radius:16px;
+ padding:18px;
+ margin-bottom:18px;
+ }
+
+ .sc-detail-card h3{
+ margin:10px 0;
+ font-size:23px;
+ overflow-wrap:anywhere;
+ }
+
+ .sc-detail-card p{
+ margin:8px 0;
+ font-size:14px;
+ }
+
+ .sc-menu{
+ display:grid;
+ gap:8px;
+ }
+
+ .sc-calendar .sc-menu-button{
+ display:flex!important;
+ align-items:center;
+ justify-content:space-between;
+ gap:10px;
+ width:100%;
+ text-align:left;
+ padding:15px!important;
+ margin:0!important;
+ border:0!important;
+ border-radius:12px!important;
+ background:#edf4ff!important;
+ color:#0866ef!important;
+ font-size:14px!important;
+ font-weight:650!important;
+ box-shadow:none!important;
+ }
+
+ .sc-calendar .sc-menu-danger{
+ background:#fff0ef!important;
+ color:#c62828!important;
  }
 
  .sc-form{
@@ -1030,6 +1396,36 @@ export default function SmartCalendar({
  margin-bottom:12px;
  }
 
+ .sc-bottom{
+ display:flex;
+ justify-content:space-between;
+ align-items:center;
+ flex-wrap:wrap;
+ gap:12px;
+ margin-top:16px;
+ }
+
+ .sc-hidden-row{
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ gap:10px;
+ padding:12px 0;
+ border-bottom:1px solid #e7edf6;
+ }
+
+ .sc-hidden-row strong{
+ display:block;
+ font-size:14px;
+ overflow-wrap:anywhere;
+ }
+
+ .sc-hidden-row small{
+ display:block;
+ color:#64748b;
+ margin-top:5px;
+ }
+
  @media(max-width:700px){
 
  .sc-calendar .sc-header h2{
@@ -1058,10 +1454,17 @@ export default function SmartCalendar({
  .sc-view{width:100%}
 
  .sc-calendar .sc-day{
- min-height:58px;
+ min-height:62px;
  align-items:center;
  padding:5px 2px!important;
  }
+
+ .sc-calendar .sc-dayhead{
+ justify-content:center;
+ min-height:32px;
+ }
+
+ .sc-plus{display:none}
 
  .sc-weekday{font-size:10px}
 
@@ -1071,11 +1474,11 @@ export default function SmartCalendar({
  font-size:12px;
  }
 
- .sc-chip{display:none}
+ .sc-calendar .sc-chip{
+ display:none!important;
+ }
 
  .sc-dots{display:flex}
-
- .sc-more{font-size:9px}
 
  .sc-calendar .sc-event{
  gap:8px;
@@ -1113,7 +1516,7 @@ export default function SmartCalendar({
  type="button"
  className="sc-button sc-primary"
  disabled={loading||busy||!userId}
- onClick={createEvent}>
+ onClick={()=>createEvent()}>
  ＋ Add Event
  </button>
 
@@ -1127,7 +1530,7 @@ export default function SmartCalendar({
 
  </div>
 
- {error&&!editor&&!selectedEvent&&
+ {error&&!editor&&!selectedEvent&&!showHidden&&
  <p className="sc-error" role="alert">{error}</p>}
 
  {message&&
@@ -1269,34 +1672,49 @@ export default function SmartCalendar({
  key===selectedDay?"sc-selected":""
  ].join(" ");
 
- return <button
+ return <div
  key={key}
- type="button"
  className={classes}
+ onClick={()=>selectDate(d,rows)}>
+
+ <button
+ type="button"
+ className="sc-dayhead"
  aria-label={`${format(key)}, ${rows.length} events`}
- onClick={()=>{
- setSelectedDay(key);
- setCursor(d);
+ onClick={e=>{
+ e.stopPropagation();
+ selectDate(d,rows);
  }}>
 
  <span className="sc-number">
  {d.getDate()}
  </span>
 
+ <span className="sc-plus">＋</span>
+
+ </button>
+
  {rows.slice(0,3).map(e=>
 
- <span
+ <button
  key={e.id}
+ type="button"
  className="sc-chip"
+ title={`${e.title} · ${e.projectName}`}
  style={{
  color:colors[e.type],
- borderColor:colors[e.type]
+ borderLeftColor:colors[e.type]
+ }}
+ onClick={event=>{
+ event.stopPropagation();
+ setCursor(d);
+ openEvent(e);
  }}>
 
  {e.time?formatTime(e.time)+" ":""}
  {e.title}
 
- </span>
+ </button>
 
  )}
 
@@ -1315,11 +1733,17 @@ export default function SmartCalendar({
  </span>
 
  {rows.length>3&&
- <span className="sc-more">
- +{rows.length-3}
- </span>}
+ <button
+ type="button"
+ className="sc-more"
+ onClick={e=>{
+ e.stopPropagation();
+ selectDate(d,rows);
+ }}>
+ +{rows.length-3} more
+ </button>}
 
- </button>;
+ </div>;
 
  })}
 
@@ -1357,9 +1781,30 @@ export default function SmartCalendar({
 
  </div>
 
+ <div className="sc-bottom">
+
+ <span className="sc-muted">
+ Click an event to manage it.
+ Click an empty day to add an event.
+ </span>
+
+ {hidden.length>0&&
+ <button
+ type="button"
+ className="sc-button"
+ onClick={()=>{
+ setError("");
+ setShowHidden(true);
+ }}>
+ Restore Hidden Events ({hiddenEvents.length})
+ </button>}
+
  </div>
 
- {view!=="list"&&<div className="sc-panel">
+ </div>
+
+ {view!=="list"&&
+ <div className="sc-panel" id="sc-day-agenda">
 
  <div className="sc-agenda">
 
@@ -1369,7 +1814,7 @@ export default function SmartCalendar({
  type="button"
  className="sc-button sc-primary"
  disabled={loading||busy||!userId}
- onClick={createEvent}>
+ onClick={()=>createEvent()}>
  ＋ Add Event
  </button>
 
@@ -1399,20 +1844,47 @@ export default function SmartCalendar({
 
  </div>
 
- {editor&&<div className="sc-modal">
+ {editor&&<div
+ className="sc-modal"
+ onClick={closeEditor}>
 
  <div
  className="sc-dialog"
  role="dialog"
  aria-modal="true"
- aria-label={editing?"Edit event":"Add event"}>
+ aria-label={editing?"Edit event":"Add event"}
+ onClick={e=>e.stopPropagation()}>
 
- <h3>{editing?"Edit Event":"New Event"}</h3>
+ <div className="sc-dialog-top">
+
+ <h3>
+ {rescheduling?"Reschedule Event":
+ editing?"Edit Event":"New Event"}
+ </h3>
+
+ <button
+ type="button"
+ className="sc-close"
+ aria-label="Close editor"
+ disabled={busy}
+ onClick={closeEditor}>
+ ×
+ </button>
+
+ </div>
 
  {error&&
  <p className="sc-error" role="alert">{error}</p>}
 
  <form className="sc-form" onSubmit={saveEvent}>
+
+ {rescheduling?
+ <div className="sc-detail-card">
+ <strong>{form.title}</strong>
+ <p>
+ {live.find(p=>p.id===form.project_id)?.name}
+ </p>
+ </div>:<>
 
  <label>
 
@@ -1478,6 +1950,8 @@ export default function SmartCalendar({
 
  </label>
 
+ </>}
+
  <div className="sc-formrow">
 
  <label>
@@ -1511,7 +1985,7 @@ export default function SmartCalendar({
 
  </div>
 
- <label>
+ {!rescheduling&&<label>
 
  Description / Notes
 
@@ -1523,7 +1997,7 @@ export default function SmartCalendar({
  })}
  />
 
- </label>
+ </label>}
 
  <div className="sc-actions">
 
@@ -1531,11 +2005,7 @@ export default function SmartCalendar({
  type="button"
  className="sc-button"
  disabled={busy}
- onClick={()=>{
- setEditor(false);
- setEditing(null);
- setError("");
- }}>
+ onClick={closeEditor}>
  Cancel
  </button>
 
@@ -1543,7 +2013,8 @@ export default function SmartCalendar({
  type="submit"
  className="sc-button sc-primary"
  disabled={busy}>
- {busy?"Saving…":"Save Event"}
+ {busy?"Saving…":
+ rescheduling?"Save New Date":"Save Event"}
  </button>
 
  </div>
@@ -1554,25 +2025,45 @@ export default function SmartCalendar({
 
  </div>}
 
- {selectedEvent&&<div className="sc-modal">
+ {selectedEvent&&<div
+ className="sc-modal"
+ onClick={closeDetails}>
 
  <div
  className="sc-dialog"
  role="dialog"
  aria-modal="true"
- aria-label="Event details">
+ aria-label="Event details"
+ onClick={e=>e.stopPropagation()}>
+
+ <div className="sc-dialog-top">
+
+ <h3>Event Details</h3>
+
+ <button
+ type="button"
+ className="sc-close"
+ aria-label="Close event details"
+ disabled={busy}
+ onClick={closeDetails}>
+ ×
+ </button>
+
+ </div>
+
+ <div className="sc-detail-card">
 
  <span style={{
  color:colors[selectedEvent.type],
- fontWeight:700,
- fontSize:13
+ fontWeight:750,
+ fontSize:12,
+ textTransform:"uppercase",
+ letterSpacing:1
  }}>
  {labels[selectedEvent.type]}
  </span>
 
- <h3 style={{marginTop:10}}>
- {selectedEvent.title}
- </h3>
+ <h3>{selectedEvent.title}</h3>
 
  <p>{selectedEvent.projectName}</p>
 
@@ -1585,60 +2076,169 @@ export default function SmartCalendar({
  {selectedEvent.description&&
  <p>{selectedEvent.description}</p>}
 
- <p className="sc-muted">
+ </div>
+
+ {error&&
+ <p className="sc-error" role="alert">{error}</p>}
+
+ <div className="sc-menu">
+
+ {selectedEvent.custom&&<>
+
+ <button
+ type="button"
+ className="sc-menu-button"
+ disabled={busy}
+ onClick={()=>editEvent(selectedEvent)}>
+ <span>✎ Edit Event</span>
+ <span>›</span>
+ </button>
+
+ <button
+ type="button"
+ className="sc-menu-button"
+ disabled={busy}
+ onClick={()=>editEvent(selectedEvent,true)}>
+ <span>↻ Reschedule Event</span>
+ <span>›</span>
+ </button>
+
+ </>}
+
+ {onOpenProject&&<button
+ type="button"
+ className="sc-menu-button"
+ disabled={busy}
+ onClick={()=>{
+ const id=selectedEvent.projectId;
+ setSelectedEvent(null);
+ onOpenProject(id);
+ }}>
+ <span>↗ Open Project</span>
+ <span>›</span>
+ </button>}
+
+ {selectedEvent.custom?
+
+ <button
+ type="button"
+ className="sc-menu-button sc-menu-danger"
+ disabled={busy||!userId}
+ onClick={()=>deleteEvent(selectedEvent)}>
+ <span>
+ {busy?"Deleting…":"Delete Event"}
+ </span>
+ <span>×</span>
+ </button>
+
+ :
+
+ <button
+ type="button"
+ className="sc-menu-button sc-menu-danger"
+ disabled={busy||!userId}
+ onClick={()=>hideEvent(selectedEvent)}>
+ <span>Remove from Calendar</span>
+ <span>×</span>
+ </button>
+
+ }
+
+ </div>
+
+ <p className="sc-muted" style={{marginTop:16}}>
 
  {selectedEvent.custom
- ?"Custom calendar event"
- :"Automatically linked to project records"}
+ ?"Changes are saved to your cloud calendar."
+ :"This event is linked to a project or task. Removing it only hides it on this device. To change its actual date, open the original project or task."}
 
+ </p>
+
+ </div>
+
+ </div>}
+
+ {showHidden&&<div
+ className="sc-modal"
+ onClick={()=>setShowHidden(false)}>
+
+ <div
+ className="sc-dialog"
+ role="dialog"
+ aria-modal="true"
+ aria-label="Hidden events"
+ onClick={e=>e.stopPropagation()}>
+
+ <div className="sc-dialog-top">
+
+ <h3>Hidden Events</h3>
+
+ <button
+ type="button"
+ className="sc-close"
+ aria-label="Close hidden events"
+ onClick={()=>setShowHidden(false)}>
+ ×
+ </button>
+
+ </div>
+
+ <p className="sc-muted">
+ Restore automatic events previously hidden
+ on this device.
  </p>
 
  {error&&
  <p className="sc-error" role="alert">{error}</p>}
+
+ {hiddenEvents.map(e=>
+
+ <div
+ className="sc-hidden-row"
+ key={hiddenKey(e)}>
+
+ <div>
+
+ <strong>{e.title}</strong>
+
+ <small>{e.projectName}</small>
+
+ <small>{format(e.date)}</small>
+
+ </div>
+
+ <button
+ type="button"
+ className="sc-button"
+ onClick={()=>restoreEvent(e)}>
+ Restore
+ </button>
+
+ </div>
+
+ )}
+
+ {!hiddenEvents.length&&
+ <p className="sc-muted">
+ No current hidden events.
+ </p>}
 
  <div className="sc-actions">
 
  <button
  type="button"
  className="sc-button"
- disabled={busy}
- onClick={()=>{
- setSelectedEvent(null);
- setError("");
- }}>
- Close
+ onClick={()=>setShowHidden(false)}>
+ Done
  </button>
 
- {onOpenProject&&<button
- type="button"
- className="sc-button"
- disabled={busy}
- onClick={()=>{
- onOpenProject(selectedEvent.projectId);
- setSelectedEvent(null);
- }}>
- Open Project
- </button>}
-
- {selectedEvent.custom&&<>
-
+ {hidden.length>0&&
  <button
  type="button"
  className="sc-button sc-primary"
- disabled={busy}
- onClick={()=>editEvent(selectedEvent)}>
- Edit Event
- </button>
-
- <button
- type="button"
- className="sc-button sc-danger"
- disabled={busy}
- onClick={()=>deleteEvent(selectedEvent)}>
- {busy?"Deleting…":"Delete Event"}
- </button>
-
- </>}
+ onClick={restoreAll}>
+ Restore All
+ </button>}
 
  </div>
 
