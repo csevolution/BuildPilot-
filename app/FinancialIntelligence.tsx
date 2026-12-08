@@ -1,4 +1,3 @@
-
 'use client';
 
 import {useEffect,useState,useCallback} from 'react';
@@ -1451,12 +1450,15 @@ export default function FinancialIntelligence({
 
  </div>
 
- <button style={{marginTop:15}}
- onClick(()=>{
+ <button
+ type="button"
+ style={{marginTop:15}}
+ onClick={()=>{
  setSaleChange(0);
  setCostChange(0);
  setExtraInterest(0);
- }}>
+ }}
+ >
  Reset Simulation
  </button>
 
