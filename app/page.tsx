@@ -1,4 +1,3 @@
-
 "use client";
 
 import {useEffect,useState} from "react";
@@ -13,6 +12,7 @@ import ProjectNotes from "./ProjectNotes";
 import SmartCalendar from "./SmartCalendar";
 import DailySiteLog from "./DailySiteLog";
 import FinancialCenter from "./FinancialCenter";
+import ProjectOverview from "./ProjectOverview";
 
 type Project={
  id:string;
@@ -26,6 +26,7 @@ type Project={
 };
 
 type Task={
+ id?:string;
  project_id:string;
  status:string;
  title?:string;
@@ -987,6 +988,8 @@ export default function Home(){
 
  .v4 .v4-danger:disabled,.v4 .v4-primary:disabled{opacity:.55;cursor:wait}
 
+ .v4 .v4-operations-hidden{display:none!important}
+
  @media(max-width:1050px){
 
  .v4{grid-template-columns:185px minmax(0,1fr)}
@@ -1268,11 +1271,15 @@ export default function Home(){
  ← Back to Dashboard
  </button>
 
+ {section!=="projects"&&<>
+
  <h1>{current.name}</h1>
 
  <p className="v4-muted">
  {current.address||"No address added"} · {title(current.status)}
  </p>
+
+ </>}
 
  </div>
 
@@ -1306,10 +1313,7 @@ export default function Home(){
 
  </nav>
 
- <section className={
- "v4-panel v4-finance v4-project-summary "+
- (section==="projects"?"":"v4-summary-hidden")
- }>
+ {section!=="projects"&&<section className="v4-panel v4-finance v4-project-summary v4-summary-hidden">
 
  <div>
  Project Budget
@@ -1331,7 +1335,7 @@ export default function Home(){
  <strong>{taskError?"—":progress(current.id)+"%"}</strong>
  </div>
 
- </section>
+ </section>}
 
  {section==="settings"&&<section className="v4-panel v4-project-settings">
 
@@ -1364,43 +1368,70 @@ export default function Home(){
 
  </section>}
 
- {section==="projects"&&<section className="v4-hero v4-projecthero">
+ {section==="projects"&&
 
- {photo(current)&&<img src={photo(current)} alt={current.name}/>}
-
- <div>
-
- <span className="v4-pill">Project Overview</span>
-
- <h2>{current.name}</h2>
-
- </div>
-
- <div className="v4-tools">
-
- {picker(current)}
-
- {photo(current)&&<button
- aria-label="View full image"
- onClick={()=>FU(photo(current))}>
- ⛶
- </button>}
-
- </div>
-
- </section>}
-
- {(["projects","tasks"].includes(section))&&
-
- <Operations
- key={current.id+section}
- projectId={current.id}
+ <ProjectOverview
+ key={current.id}
+ project={current}
  userId={user.id}
- projectBudget={Number(current.budget||0)}
- mode={section==="tasks"?"tasks":"all"}
+ cover={photo(current)}
+ coverPicker={picker(current)}
+ onExpandCover={()=>{
+ const image=photo(current);
+ if(image)FU(image);
+ }}
+ onNavigate={s=>switchProjectTab(current,s)}
  />
 
  }
+
+ {(["projects","tasks"].includes(section))&&
+
+ <div
+ className={section==="projects"?"v4-operations-hidden":""}
+ hidden={section==="projects"}>
+
+ <Operations
+ key={current.id}
+ projectId={current.id}
+ userId={user.id}
+ projectBudget={Number(current.budget||0)}
+ mode="tasks"
+ />
+
+ </div>
+
+ }
+
+ {section==="calendar"&&<>
+
+ <div className="v4-heading">
+
+ <h2>Project Calendar</h2>
+
+ <button
+ className="v4-link"
+ onClick={()=>switchProjectTab(current,"projects")}>
+ ← Project Overview
+ </button>
+
+ </div>
+
+ {taskError&&<p className="v4-error">
+ Task data unavailable: {taskError}
+ </p>}
+
+ <SmartCalendar
+ key={current.id}
+ projects={[current]}
+ tasks={tasks.filter(t=>t.project_id===current.id)}
+ onOpenProject={id=>{
+ const p=projects.find(project=>project.id===id);
+ if(p)open(p);
+ }}
+ />
+
+ </>}
 
  {section==="finances"&&
 
